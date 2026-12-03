@@ -165,6 +165,17 @@ pub fn setup_result_card(result: &ClusterSetupResult, took: Duration) -> Card {
             })
             .collect(),
     );
+    card.notes(
+        result
+            .nodes
+            .iter()
+            .flat_map(|node| {
+                node.warnings
+                    .iter()
+                    .map(|warning| (Tone::Warn, format!("{}: {warning}", node.name)))
+            })
+            .collect(),
+    );
     card.command(
         "Record the nodes' keys and addresses in the repo",
         result.record_command.clone(),

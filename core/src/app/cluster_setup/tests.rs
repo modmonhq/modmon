@@ -301,6 +301,7 @@ break-glass:
                     host_key: HOST_KEY.to_owned(),
                     daemon_fingerprint: "d".repeat(64),
                     deploy_key: "ssh-ed25519 BBBB".to_owned(),
+                    warnings: vec!["Podman could not start container web-1 (created)".to_owned()],
                 }),
             })
         }
@@ -1344,7 +1345,8 @@ break-glass:
         );
         assert!(records.iter().all(|record| record.host_key == HOST_KEY
             && record.daemon_fingerprint == "d".repeat(64)
-            && record.version == "1.2.3"));
+            && record.version == "1.2.3"
+            && record.warnings == ["Podman could not start container web-1 (created)"]));
         let bootstraps = fixture
             .bootstrap
             .plans

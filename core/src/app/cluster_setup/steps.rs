@@ -199,6 +199,7 @@ impl ClusterSetupService {
                 host_key: node.host_key.clone(),
                 daemon_fingerprint: report.daemon_fingerprint,
                 version: report.version,
+                warnings: report.warnings,
             });
         }
         Ok(records)

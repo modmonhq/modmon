@@ -424,14 +424,58 @@
         - mm_runtime == 'podman-compose' and not mm_runtime_rootless
         - "'should-start-on-boot' not in mm_podman_restart.stdout"
 
-    - name: Start Podman's API socket and its restart at boot
+    - name: Start Podman's API socket
       ansible.builtin.systemd_service:
-        name: "{{ item }}"
+        name: podman.socket
         enabled: true
         state: started
         daemon_reload: true
-      loop: [podman.socket, podman-restart.service]
       when: mm_runtime == 'podman-compose' and not mm_runtime_rootless
+
+    - name: Have Podman start containers at boot
+      ansible.builtin.systemd_service:
+        name: podman-restart.service
+        enabled: true
+      when: mm_runtime == 'podman-compose' and not mm_runtime_rootless
+
+    - name: Start the containers Podman starts at boot
+      ansible.builtin.command:
+        argv: [systemctl, start, podman-restart.service]
+      register: mm_podman_restart_start
+      changed_when: false
+      failed_when: false
+      when: mm_runtime == 'podman-compose' and not mm_runtime_rootless
+
+    - name: Read the containers Podman starts at boot
+      ansible.builtin.command:
+        argv: [podman, ps, --all, --filter, restart-policy=always, --filter, restart-policy=unless-stopped, --format, json]
+      register: mm_podman_restart_listed
+      changed_when: false
+      failed_when: false
+      when: (mm_podman_restart_start.rc | default(0)) != 0
+
+    - name: Read why Podman could not start them
+      ansible.builtin.command:
+        argv: "{{ ['podman', 'container', 'inspect'] + mm_podman_unstarted_ids }}"
+      vars:
+        mm_podman_unstarted_ids: >-
+          {{ (mm_podman_restart_listed.stdout | default('', true) or '[]') | from_json
+             | rejectattr('State', 'equalto', 'running') | map(attribute='Id') | list }}
+      register: mm_podman_restart_inspected
+      changed_when: false
+      failed_when: false
+      when:
+        - (mm_podman_restart_start.rc | default(0)) != 0
+        - (mm_podman_restart_listed.rc | default(1)) == 0
+        - mm_podman_unstarted_ids | length > 0
+
+    - name: Read what Podman's restart at boot logged
+      ansible.builtin.command:
+        argv: [journalctl, --unit, podman-restart.service, --lines, '40', --no-pager, --output, cat]
+      register: mm_podman_restart_journal
+      changed_when: false
+      failed_when: false
+      when: (mm_podman_restart_start.rc | default(0)) != 0
 
     - name: Put the new relay in place
       ansible.builtin.copy:
@@ -483,8 +527,21 @@
       ansible.builtin.copy:
         dest: "{{ mm_access_report }}"
         mode: '0600'
-        content: >-
+        content: |-
+          {% set found = namespace(warnings=[]) %}
+          {% if (mm_podman_restart_inspected.rc | default(1)) == 0 %}
+          {% for container in (mm_podman_restart_inspected.stdout | from_json)[:20] %}
+          {% set why = container.State.Error | default('', true) %}
+          {% set found.warnings = found.warnings + ['Podman could not start container ' ~ container.Name ~ ' (' ~ container.State.Status ~ (('): ' ~ why[:400]) if why else (', exit code ' ~ container.State.ExitCode ~ ')'))] %}
+          {% endfor %}
+          {% endif %}
+          {% if (mm_podman_restart_start.rc | default(0)) != 0 and not found.warnings %}
+          {% set logged = (mm_podman_restart_journal.stdout_lines | default([])) | select('search', 'Error') | list %}
+          {% set why = (logged[-5:] | map('truncate', 300) | join('; ')) or (mm_podman_restart_start.stderr | default('') | trim)[:400] %}
+          {% set found.warnings = found.warnings + ['podman-restart.service failed: ' ~ why] %}
+          {% endif %}
           {{ {'version': mm_version.stdout.split()[1],
               'host-key': (mm_host_key.content | b64decode).split()[:2] | join(' '),
               'daemon-fingerprint': mm_daemon_identity.stdout | trim,
-              'deploy-key': (mm_enrollment.stdout | from_json)['deploy-key']} | to_json }}
+              'deploy-key': (mm_enrollment.stdout | from_json)['deploy-key'],
+              'warnings': found.warnings} | to_json }}
