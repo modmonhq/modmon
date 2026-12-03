@@ -193,6 +193,10 @@ impl RuntimeSecretDelivery for DockerComposeFileSecretDelivery {
         dispose_operation(&self.run_directory, prepared)
     }
 
+    fn discard(&self, operation_id: OperationId) -> Result<(), MmError> {
+        discard_operation(&self.run_directory, operation_id)
+    }
+
     async fn remove_revision(
         &self,
         plan: &RuntimeSecretPlan,

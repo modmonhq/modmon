@@ -68,6 +68,8 @@ mod route_adoption;
 mod draining;
 #[path = "deployment/first_failure.rs"]
 mod first_failure;
+#[path = "deployment/restarted_rollback.rs"]
+mod restarted_rollback;
 #[path = "deployment/rollback_routes.rs"]
 mod rollback_routes;
 
@@ -5298,6 +5300,10 @@ impl RuntimeSecretDelivery for FailingRuntimeSecretDelivery {
         self.inner.dispose(prepared)
     }
 
+    fn discard(&self, operation_id: OperationId) -> Result<(), MmError> {
+        self.inner.discard(operation_id)
+    }
+
     async fn remove_revision(
         &self,
         plan: &mm::domain::runtime_secret::RuntimeSecretPlan,
@@ -5372,6 +5378,10 @@ impl EnvironmentArtifactStore for FailingEnvironmentArtifactStore {
         } else {
             self.inner.reconcile(active_operations)
         }
+    }
+
+    fn discard(&self, operation_id: OperationId) -> Result<(), MmError> {
+        self.inner.discard(operation_id)
     }
 }
 

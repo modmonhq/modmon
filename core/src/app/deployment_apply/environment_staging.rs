@@ -75,6 +75,12 @@ impl DeploymentService {
             .await
     }
 
+    /// Removes what a step of `operation_id` left when `mmd` stopped before disposing it.
+    pub(super) fn discard_leftovers(&self, operation_id: OperationId) -> Result<(), MmError> {
+        self.ports.environment_artifacts.discard(operation_id)?;
+        self.ports.runtime_secrets.discard(operation_id)
+    }
+
     async fn stage_environment(
         &self,
         selection: &WorkspaceSelection,
@@ -82,6 +88,9 @@ impl DeploymentService {
         operation_id: OperationId,
         keep: bool,
     ) -> Result<EnvironmentArtifactGuard, MmError> {
+        if keep {
+            self.discard_leftovers(operation_id)?;
+        }
         let material = self
             .environment_material(selection, plan, operation_id, keep)
             .await?;

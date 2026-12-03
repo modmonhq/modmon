@@ -46,7 +46,7 @@ top of the script.
 | Check | How | Backed by |
 | ----- | --- | --------- |
 | An upgrade interrupts no container | [Upgrade mm and your hosts](./upgrade.md): setup replaces `mm` and `mmd` one node at a time. Upgrade between deployments: `mm deploy status`. | `scripts/live-cluster.sh`, stage "an mmd upgrade, one node at a time, under traffic" (container start times unchanged, no request by name failed) |
-| A deployment interrupted by a restart is not left locked | The node marks it interrupted when `mmd` starts again; the next deployment needs nothing. | `core/tests/daemon_alive.rs`: `a_daemon_that_starts_marks_the_rollout_it_finds_in_progress_as_interrupted` |
+| A deployment interrupted by a restart is not left locked | The node marks it interrupted when `mmd` starts again. The client's rollback returns the node to what it ran before; if no rollback came, the next deployment does that first. Either way the files the interrupted step wrote are removed. | `core/tests/daemon_alive.rs`: `a_daemon_that_starts_marks_the_rollout_it_finds_in_progress_as_interrupted`; `core/tests/deployment.rs`: `a_node_whose_mmd_restarted_mid_step_rolls_back`, `the_next_rollout_undoes_one_whose_mmd_restarted_mid_step` |
 
 ## Deploy and roll back
 

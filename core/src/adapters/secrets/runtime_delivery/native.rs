@@ -412,6 +412,10 @@ macro_rules! native_delivery {
                 dispose_operation(&self.0.run_directory, prepared)
             }
 
+            fn discard(&self, operation_id: OperationId) -> Result<(), MmError> {
+                discard_operation(&self.0.run_directory, operation_id)
+            }
+
             async fn remove_revision(
                 &self,
                 plan: &RuntimeSecretPlan,

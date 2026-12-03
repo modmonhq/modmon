@@ -511,6 +511,7 @@ impl DeploymentService {
             .clone()
             .unwrap_or_else(|| self.ports.environment_artifacts.bundle_root(operation_id));
         dispose_bundle_root(self.ports.environment_artifacts.as_ref(), &root)?;
+        self.discard_leftovers(operation_id)?;
         // Environment values are resolved from current configuration, so bind recovery
         // to the newly reviewed plan rather than the interrupted plan's stale metadata.
         let mut environments = self

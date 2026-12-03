@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use atomic_write_file::AtomicWriteFile;
 
+use super::leftovers::{discard_bundle, dispose_bundle, reconcile_bundles};
 use crate::adapters::private_fs::{
     ensure_no_symlink_components, ensure_owned_by_current_user, ensure_private_file,
     ensure_private_permissions_supported,
@@ -172,6 +173,10 @@ impl EnvironmentArtifactStore for FilesystemEnvironmentArtifactStore {
 
     fn reconcile(&self, active_operations: &HashSet<OperationId>) -> Result<(), MmError> {
         reconcile_bundles(&self.run_directory, active_operations)
+    }
+
+    fn discard(&self, operation_id: OperationId) -> Result<(), MmError> {
+        discard_bundle(&self.run_directory, operation_id)
     }
 
     fn limit_overlays(
@@ -365,76 +370,6 @@ fn environment_publication_failure(
             "remove the private environment staging directory before retrying",
         ),
     }
-}
-
-fn dispose_bundle(run_directory: &Path, bundle: &PreparedEnvironmentBundle) -> Result<(), MmError> {
-    if bundle.root.parent() != Some(run_directory)
-        || bundle.root.file_name().and_then(|name| name.to_str())
-            != Some(bundle.operation_id.0.to_string().as_str())
-    {
-        return Err(MmError::Environment {
-            message: "refusing to dispose an environment bundle outside the run directory"
-                .to_owned(),
-        });
-    }
-    ensure_no_symlink_components(&bundle.root)?;
-    match fs::remove_dir_all(&bundle.root) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(source) => Err(MmError::Io {
-            context: format!("disposing environment bundle {}", bundle.root.display()),
-            source,
-        }),
-    }
-}
-
-fn reconcile_bundles(
-    run_directory: &Path,
-    active_operations: &HashSet<OperationId>,
-) -> Result<(), MmError> {
-    if !run_directory.exists() {
-        return Ok(());
-    }
-    create_private_directory(run_directory)?;
-    let entries = fs::read_dir(run_directory).map_err(|source| MmError::Io {
-        context: "enumerating private environment operation directories".to_owned(),
-        source,
-    })?;
-    for entry in entries {
-        let entry = entry.map_err(|source| MmError::Io {
-            context: "enumerating a private environment operation directory".to_owned(),
-            source,
-        })?;
-        let path = entry.path();
-        let file_type = entry.file_type().map_err(|source| MmError::Io {
-            context: "inspecting a private environment operation entry".to_owned(),
-            source,
-        })?;
-        if !file_type.is_dir() {
-            return Err(MmError::Security {
-                message: "environment operation storage contains a non-directory entry".to_owned(),
-            });
-        }
-        ensure_owned_by_current_user(&path)?;
-        let name = entry.file_name();
-        let name = name.to_str().ok_or_else(|| MmError::Security {
-            message: "environment operation storage contains a non-Unicode entry".to_owned(),
-        })?;
-        let operation_id =
-            OperationId(
-                uuid::Uuid::parse_str(name).map_err(|error| MmError::Security {
-                    message: format!("environment operation directory has an invalid ID: {error}"),
-                })?,
-            );
-        let active = active_operations.contains(&operation_id);
-        if !active {
-            fs::remove_dir_all(&path).map_err(|source| MmError::Io {
-                context: "removing an orphaned environment operation directory".to_owned(),
-                source,
-            })?;
-        }
-    }
-    Ok(())
 }
 
 fn delivery_descriptor(
@@ -712,7 +647,7 @@ fn set_private_permissions(path: &Path) -> Result<(), MmError> {
     })
 }
 
-fn create_private_directory(path: &Path) -> Result<(), MmError> {
+pub(super) fn create_private_directory(path: &Path) -> Result<(), MmError> {
     ensure_private_permissions_supported()?;
     ensure_no_symlink_components(path)?;
     if path.exists() {
