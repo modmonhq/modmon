@@ -41,6 +41,8 @@ pub trait EnvironmentArtifactStore: Send + Sync {
     ) -> Result<PreparedEnvironmentBundle, MmError>;
     fn dispose(&self, bundle: &PreparedEnvironmentBundle) -> Result<(), MmError>;
     fn reconcile(&self, active_operations: &HashSet<OperationId>) -> Result<(), MmError>;
+    /// Removes the bundle of an operation whose step ended before it disposed it.
+    fn discard(&self, operation_id: OperationId) -> Result<(), MmError>;
 
     /// The `overlays` of `bundle` limited to `services`, for putting back
     /// the stack files of an earlier deployment with the environment of a

@@ -137,6 +137,9 @@ pub trait RuntimeSecretDelivery: Send + Sync {
 
     fn dispose(&self, prepared: &PreparedRuntimeSecrets) -> Result<(), MmError>;
 
+    /// Removes the files of an operation whose step ended before it disposed them.
+    fn discard(&self, operation_id: OperationId) -> Result<(), MmError>;
+
     async fn remove_revision(
         &self,
         plan: &RuntimeSecretPlan,

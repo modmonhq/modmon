@@ -1,5 +1,6 @@
 mod artifacts;
 mod indexer;
+mod leftovers;
 mod restore;
 mod template;
 

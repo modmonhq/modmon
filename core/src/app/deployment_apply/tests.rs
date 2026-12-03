@@ -38,6 +38,10 @@ impl EnvironmentArtifactStore for RecordingStore {
     fn reconcile(&self, _active_operations: &HashSet<OperationId>) -> Result<(), MmError> {
         Ok(())
     }
+
+    fn discard(&self, _operation_id: OperationId) -> Result<(), MmError> {
+        Ok(())
+    }
 }
 
 impl EnvironmentArtifactStore for FailingDisposeStore {
@@ -61,6 +65,10 @@ impl EnvironmentArtifactStore for FailingDisposeStore {
     }
 
     fn reconcile(&self, _active_operations: &HashSet<OperationId>) -> Result<(), MmError> {
+        Ok(())
+    }
+
+    fn discard(&self, _operation_id: OperationId) -> Result<(), MmError> {
         Ok(())
     }
 }

@@ -34,6 +34,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A node whose `mmd` restarted during a rollout step can be rolled back.
+  The rollback used to fail with "environment bundle already exists for
+  operation", leaving the rollout `running` and unfinished. Now the rollback,
+  or the next deployment when no rollback came, replaces the files the
+  interrupted step left.
 - A job whose `environments:` leaves out an environment no longer fails that
   environment's plan with "a schedule references a job fixed to a different
   environment"; the environment has neither the job nor its schedules.

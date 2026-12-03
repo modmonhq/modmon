@@ -271,6 +271,22 @@ fn dispose_operation(
     }
 }
 
+fn discard_operation(run_directory: &Path, operation_id: OperationId) -> Result<(), MmError> {
+    let root = run_directory.join(operation_id.0.to_string());
+    ensure_no_symlink_components(&root)?;
+    match fs::remove_dir_all(&root) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(MmError::Io {
+            context: format!(
+                "removing the runtime secret files an interrupted step of operation {} left",
+                operation_id.0
+            ),
+            source,
+        }),
+    }
+}
+
 fn reconcile_operation_files(
     run_directory: &Path,
     active: &HashSet<OperationId>,
