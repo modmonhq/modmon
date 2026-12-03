@@ -169,14 +169,7 @@ impl JobSchedulerService {
     ) -> Result<JobRun, MmError> {
         let (document, environment) = self.context(selection)?;
         self.authorize(&document, &environment, approval, RuntimeOperation::JobRun)?;
-        let schedule = document
-            .config
-            .schedules
-            .get(schedule_name)
-            .ok_or_else(|| MmError::Environment {
-                message: format!("schedule '{schedule_name}' is not configured"),
-            })?
-            .clone();
+        let schedule = active_schedule(&document, &environment, schedule_name)?.clone();
         let job = active_job(&document, &environment, &schedule.job)?.clone();
         let job_name = schedule.job.clone();
         self.insert_run(NewRunInput {

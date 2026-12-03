@@ -137,6 +137,32 @@ schedules there, and the host that runs a schedule's job starts its runs, so
 on a cluster a schedule runs on its job's node only. In the terminal UI's Jobs page, `t` runs one controller
 cycle; defining a cron expression does not install an operating-system cron entry.
 
+## Run a schedule in some environments
+
+A schedule runs in every environment its job runs in. To run it in fewer,
+list them under `environments:`:
+
+```yaml
+schedules:
+  nightly-backup:
+    job: backup
+    cron: "0 3 * * *"
+    environments: [staging]
+```
+
+Deploy (or run `mm job schedule reconcile`) in each environment afterwards:
+an environment the schedule leaves out retires it there, and its job stays
+available to `mm job run`. `mm config validate` refuses an environment that
+does not exist (`MM_SCHEDULE_ENVIRONMENT_UNKNOWN`) or one its job does not
+run in (`MM_SCHEDULE_ENVIRONMENT_INVALID`).
+
+A job's own `environments:` narrows its schedules too: an environment the job
+leaves out has neither the job nor its schedules, as when the job's service
+does not run there. Hosts need `mmd` 0.1.5 or later for both. An older `mmd`
+plans every schedule of a job in each of the job's environments and says it
+ignores `schedules.NAME.environments`, and it refuses a job that leaves the
+environment out; upgrade it with `mm target setup plan --upgrade`.
+
 ## Timing and retries
 
 - Cron uses five fields: minute, hour, day of month, month, day of week. When

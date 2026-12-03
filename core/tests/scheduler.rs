@@ -49,6 +49,7 @@ fn schedule() -> ScheduleConfig {
     ScheduleConfig {
         job: "schedule-run".to_owned(),
         cron: "* * * * *".to_owned(),
+        environments: None,
         timezone: "UTC".to_owned(),
         enabled: true,
         starts_at: None,

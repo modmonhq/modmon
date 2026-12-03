@@ -36,6 +36,28 @@ pub(crate) fn desired_definitions(
     Ok(DesiredDefinitions { jobs, schedules })
 }
 
+pub(super) fn active_schedule<'a>(
+    document: &'a ConfigDocument,
+    environment: &str,
+    name: &str,
+) -> Result<&'a ScheduleConfig, MmError> {
+    let schedule = document
+        .config
+        .schedules
+        .get(name)
+        .ok_or_else(|| MmError::Environment {
+            message: format!("schedule '{name}' is not configured"),
+        })?;
+    if !schedule.runs_in(environment) {
+        return Err(MmError::Environment {
+            message: format!(
+                "schedule '{name}' does not run in environment '{environment}': schedules.{name}.environments leaves it out"
+            ),
+        });
+    }
+    Ok(schedule)
+}
+
 pub(super) fn active_job<'a>(
     document: &'a ConfigDocument,
     environment: &str,

@@ -626,6 +626,7 @@ schedules:
   framework:
     job: migrate
     cron: "0 2 * * *"
+    environments: [production] # optional; every environment its job runs in
     timezone: America/New_York
     enabled: true
     starts-at: 2026-01-01T00:00:00Z
@@ -647,8 +648,10 @@ does not run. `run` makes a deployment run the job by itself: `before-deploy`
 after what its service depends on is healthy and before the service is
 started or replaced, `after-deploy` once the deployment converged, `once` the
 first time the environment is deployed with it. `environment: NAME` is read as
-`environments: [NAME]`. `mm.overrides.yaml` cannot set `run`, `user`, or
-`environments`. See
+`environments: [NAME]`. An environment a job leaves out has neither the job
+nor its schedules. A schedule's `environments` narrows it further; each name
+must be an environment its job runs in. `mm.overrides.yaml` cannot set a
+job's `run`, `user`, or `environments`, or a schedule's `environments`. See
 [Jobs and durable schedules](../jobs-and-schedules.md) for timing, recovery,
 and operational semantics.
 

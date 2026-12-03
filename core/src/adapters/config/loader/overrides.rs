@@ -130,19 +130,22 @@ fn protected_override(overlay: &Value) -> Option<String> {
             return Some(key.to_owned());
         }
     }
-    let job_key = overlay
-        .get("jobs")
-        .and_then(Value::as_mapping)
-        .and_then(|jobs| {
-            jobs.iter().find_map(|(name, job)| {
-                ["run", "user", "environments", "environment"]
-                    .into_iter()
-                    .find(|key| job.get(*key).is_some())
-                    .map(|key| format!("jobs.{}.{key}", name.as_str().unwrap_or("?")))
+    let entry_key = |section: &str, keys: &[&'static str]| {
+        overlay
+            .get(section)
+            .and_then(Value::as_mapping)
+            .and_then(|entries| {
+                entries.iter().find_map(|(name, entry)| {
+                    keys.iter()
+                        .find(|key| entry.get(**key).is_some())
+                        .map(|key| format!("{section}.{}.{key}", name.as_str().unwrap_or("?")))
+                })
             })
-        });
-    if job_key.is_some() {
-        return job_key;
+    };
+    if let Some(key) = entry_key("jobs", &["run", "user", "environments", "environment"])
+        .or_else(|| entry_key("schedules", &["environments", "environment"]))
+    {
+        return Some(key);
     }
     overlay
         .get("environments")

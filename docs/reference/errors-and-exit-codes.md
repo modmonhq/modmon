@@ -231,6 +231,11 @@ overrides' `development.enabled` that is no module, service or job;
 `MM_SERVICE_ENVIRONMENT_UNKNOWN` is the finding for a service, or a
 `secret-files` or `config-files` entry, whose `environments` names an
 environment that `environments:` does not declare.
+`MM_SCHEDULE_ENVIRONMENT_UNKNOWN` is the finding for a schedule whose
+`environments` names an environment that `environments:` does not declare, and
+`MM_SCHEDULE_ENVIRONMENT_INVALID` for one that names an environment its job
+does not run in; see
+[Run a schedule in some environments](../jobs-and-schedules.md#run-a-schedule-in-some-environments).
 `MM_REMOTE_GUARDRAIL` is the finding of `mm config validate --for-remote` for
 a Compose feature that [a remote host refuses](../remote-access.md#what-a-deploy-may-run)
 in a service the named environment runs. With `--host-policy`, a feature the

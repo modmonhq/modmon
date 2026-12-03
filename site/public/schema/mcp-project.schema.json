@@ -2125,6 +2125,17 @@
             "null"
           ]
         },
+        "environments": {
+          "description": "The environments the schedule runs in, each one its job runs in;\nevery environment its job runs in when left out. `environment:`\nwith one name is read the same way.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobEnvironments"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "jitter": {
           "type": "string",
           "default": "0s"
