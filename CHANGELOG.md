@@ -16,6 +16,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A job whose `environments:` leaves out an environment no longer fails that
   environment's plan with "a schedule references a job fixed to a different
   environment"; the environment has neither the job nor its schedules.
+- `mm env set` stages a variable on a cluster whose nodes run different
+  services: the nodes that run a service reading it take it, and the others
+  no longer refuse the change. Nodes on this `mmd` keep the value too, so a
+  service placed on them later reads it at that deployment; nodes on `mmd`
+  0.1.4 or older are left out and named (#96).
 
 ## [0.1.4] - 2026-11-26
 

@@ -265,7 +265,9 @@ agents:
 The call takes `kind` (`secret` or `variable`), `key`, `action` (`set`,
 `unset` or `discard`) and, with `set`, the `value`. The value is sealed to
 each host before it leaves your machine; the result names the hosts, the key
-and the revision, and no tool returns a value. Only give an agent a value
+and the revision, and no tool returns a value. Under `skipped` it names the
+nodes on `mmd` 0.1.4 or older that left out a variable none of their services
+read. Only give an agent a value
 you would type into `mm secret set` yourself. A staged change is not live:
 `mm_deploy_plan` with `"redeploy": true` reviews the deployment of the
 running commit that makes it live, and `mm_deploy_apply` applies it.

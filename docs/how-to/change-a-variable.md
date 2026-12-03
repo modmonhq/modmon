@@ -50,6 +50,9 @@ What happens:
   the next deployment.
 - Only a key the deployed commit declares can be set. To add a secret,
   declare it under `secrets:`, deploy that commit, then set it.
+- On a cluster, a variable needs a service on some node that reads it, not
+  on every node. Every node keeps the value, so a service that a later
+  deployment places on another node reads it there.
 
 Expected result:
 
@@ -57,6 +60,19 @@ Expected result:
 Staged web.app-key revision 5f1c9e2a on app-1, app-2, db-1
 Running services keep their values until the next deployment: `mm -e uat deploy plan` lists it, `mm -e uat deploy redeploy` makes it live
 ```
+
+A node that still runs `mmd` 0.1.4 or older keeps only the variables its own
+services read. `mm` stages the value on the nodes that read it and names the
+others:
+
+```text
+Staged MAIL.SCHEME revision 2b7d0c14 on app-2
+Not staged on app-1, app-3: no service there reads it, and their mmd keeps only what its services read. Upgrade them with `mm target setup plan --upgrade`, or set it again once a deployment places such a service there
+```
+
+If a later deployment moves a service that reads it onto one of those nodes
+and the value is required, that node refuses the plan and names the command
+that sets it.
 
 To remove a value at the next deployment, stage its removal; to drop a
 staged change before it is deployed, discard it:
