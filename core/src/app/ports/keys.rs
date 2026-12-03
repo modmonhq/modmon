@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use crate::domain::error::MmError;
-use crate::domain::key::{KeyPassphrase, KeyVaultKind, ManagedKeyKind};
+use crate::domain::key::{
+    KeyAlgorithm, KeyPassphrase, KeyReach, KeyVaultKind, KeyVersion, ManagedKeyKind,
+};
 
 /// The vault entry of one managed key.
 #[derive(Debug, Clone, Copy)]
@@ -49,6 +51,11 @@ pub struct KeyFileFacts {
     pub fingerprint: String,
     pub encrypted: bool,
     pub security_key: bool,
+    pub algorithm: KeyAlgorithm,
+    /// What mm recorded beside the key when it made it.
+    pub version: Option<KeyVersion>,
+    /// When the key file was last written.
+    pub modified_unix_ms: Option<i64>,
 }
 
 /// How a new key is protected.
@@ -73,14 +80,33 @@ pub trait KeyFiles: Send + Sync {
     /// A new passphrase from the system's random source.
     fn new_passphrase(&self) -> Result<KeyPassphrase, MmError>;
 
-    /// Creates a key pair at `path` and `path.pub`. The private half is
-    /// never written unencrypted when a passphrase is given.
+    /// Why this machine cannot make keys of `algorithm`, when it cannot.
+    fn cannot_make(&self, algorithm: KeyAlgorithm) -> Option<String>;
+
+    /// Creates a key pair of `algorithm` at `path` and `path.pub`; a
+    /// security key is always `sk-ssh-ed25519`. The private half is never
+    /// written unencrypted when a passphrase is given.
+    fn generate_as(
+        &self,
+        algorithm: KeyAlgorithm,
+        path: &Path,
+        comment: &str,
+        protection: NewKeyProtection<'_>,
+    ) -> Result<(), MmError>;
+
+    /// `generate_as` with the fallback type.
     fn generate(
         &self,
         path: &Path,
         comment: &str,
         protection: NewKeyProtection<'_>,
-    ) -> Result<(), MmError>;
+    ) -> Result<(), MmError> {
+        self.generate_as(KeyAlgorithm::FALLBACK, path, comment, protection)
+    }
+
+    /// Records beside the key at `path` which generation it is and when it
+    /// was made.
+    fn record_version(&self, path: &Path, version: &KeyVersion) -> Result<(), MmError>;
 
     /// Encrypts the key at `path` in place under `new`. `old` opens a key
     /// that is encrypted already. The public key does not change.
@@ -91,10 +117,12 @@ pub trait KeyFiles: Send + Sync {
         new: &KeyPassphrase,
     ) -> Result<(), MmError>;
 
-    /// Moves the key pair at `staged` over the one at `path`.
+    /// Moves the key pair at `staged`, and what is recorded beside it, over
+    /// the one at `path`.
     fn replace(&self, staged: &Path, path: &Path) -> Result<(), MmError>;
 
-    /// Deletes the key pair at `path`. Not an error when there is none.
+    /// Deletes the key pair at `path` and what is recorded beside it. Not an
+    /// error when there is none.
     fn delete(&self, path: &Path) -> Result<(), MmError>;
 
     /// The public keys the key at `path` took the place of, as recorded
@@ -125,4 +153,13 @@ pub trait KeyUnlock: Send + Sync {
     /// The passphrase of the key at `path`. Fails, naming what to run,
     /// when the vault does not release one.
     fn passphrase(&self, path: &Path) -> Result<KeyPassphrase, MmError>;
+}
+
+/// The hosts this device's keys reach from the project it runs in.
+#[async_trait::async_trait]
+pub trait KeyReachSource: Send + Sync {
+    /// Every host of the project's remote environments, as it answered:
+    /// its `mmd` and OpenSSH, and the device key it saw sign in. Never
+    /// fails; a host that does not answer says why.
+    async fn reach(&self) -> KeyReach;
 }

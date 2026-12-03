@@ -3,6 +3,16 @@
 use super::*;
 
 impl McpApplicationAdapter {
+    /// What `mm key status` prints, and the command that upgrades the keys:
+    /// changing a key is the user's own step.
+    pub(super) fn read_keys(&self) -> Result<serde_json::Value, MmError> {
+        let report = crate::composition::key_service(Some(&self.mm_home))?.status()?;
+        json_value(serde_json::json!({
+            "status": report,
+            "upgrade": crate::app::UPGRADE_COMMAND,
+        }))
+    }
+
     /// What `mm target nodes` and `mm target mesh status` print, through
     /// the same reads.
     pub(super) async fn read_cluster(

@@ -463,6 +463,7 @@ impl RemoteTransport for FakeNode {
             } else {
                 Vec::new()
             },
+            openssh: None,
         })
     }
 

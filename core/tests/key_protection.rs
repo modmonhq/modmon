@@ -19,8 +19,8 @@ use mm::app::ports::{KeptConnections, KeyEntry, KeyFiles, KeyUnlock, KeyVault, N
 use mm::app::{KeyService, KeyServiceDependencies, VaultPreference};
 use mm::domain::diagnostic::Severity;
 use mm::domain::key::{
-    KeyChange, KeyChangePlan, KeyChangeStep, KeyFindings, KeyPassphrase, KeyProtection,
-    KeyVaultKind, ManagedKey, ManagedKeyKind, PrivateKeyHeader, ed25519_private_key,
+    KeyAlgorithm, KeyChange, KeyChangePlan, KeyChangeStep, KeyFindings, KeyPassphrase,
+    KeyProtection, KeyVaultKind, ManagedKey, ManagedKeyKind, PrivateKeyHeader, ed25519_private_key,
     openssh_version,
 };
 
@@ -147,10 +147,10 @@ impl Device {
     }
 
     fn passphrase_file(&self, kind: ManagedKeyKind) -> PathBuf {
-        self.home
-            .path()
-            .join("identities/ssh")
-            .join(format!("{}.passphrase", kind.file_name()))
+        self.home.path().join("identities/ssh").join(format!(
+            "{}.passphrase",
+            kind.file_name(KeyAlgorithm::Ed25519)
+        ))
     }
 
     /// A plain key as mm made them before it protected keys.
@@ -1189,10 +1189,14 @@ async fn a_deploy_key_is_made_in_memory_and_openssh_reads_it() -> TestResult {
 fn managed_key(kind: ManagedKeyKind, protection: KeyProtection) -> ManagedKey {
     ManagedKey {
         kind,
-        path: PathBuf::from("/srv/mm-home/identities/ssh").join(kind.file_name()),
+        path: PathBuf::from("/srv/mm-home/identities/ssh")
+            .join(kind.file_name(KeyAlgorithm::Ed25519)),
         public_key: "ssh-ed25519 AAAA mm:op@host".to_owned(),
         fingerprint: "SHA256:abc".to_owned(),
         protection,
+        algorithm: KeyAlgorithm::Ed25519,
+        generation: 1,
+        created_unix_ms: None,
     }
 }
 
@@ -1247,6 +1251,7 @@ fn a_reviewed_plan_applies_only_under_its_own_hash() {
         kind: ManagedKeyKind::Device,
         fingerprint: "SHA256:abc".to_owned(),
         change,
+        algorithm: None,
         vault: Some(KeyVaultKind::Keychain),
         keeps_access: change == KeyChange::Encrypt,
     };

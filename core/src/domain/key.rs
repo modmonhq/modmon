@@ -4,15 +4,24 @@
 //! passphrase mm generates, and the passphrase is kept apart from the key
 //! file, in a vault. Nobody chooses or types it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::domain::diagnostic::Diagnostic;
 
+mod algorithm;
 mod openssh;
+mod status;
+mod upgrade;
+pub use algorithm::{DAY_MS, KeyAgePolicy, KeyAlgorithm, age_days};
 pub use openssh::{PrivateKeyHeader, ed25519_private_key, openssh_version};
+pub use status::{KeyStanding, KeyStatus, KeyStatusReport};
+pub use upgrade::{
+    KeyHost, KeyReach, KeyUpgradeInputs, KeyUpgradeItem, KeyUpgradePlan, NOT_IN_PROJECT,
+    plan_upgrade,
+};
 
 /// Which of this device's keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -27,13 +36,36 @@ pub enum ManagedKeyKind {
 impl ManagedKeyKind {
     pub const ALL: [Self; 2] = [Self::Device, Self::Agent];
 
-    /// The key's file name under `MM_HOME/identities/ssh`.
+    /// The file name of the kind's key of `algorithm` under
+    /// `MM_HOME/identities/ssh`: `id_ed25519`, `agent_mldsa44_ed25519`.
     #[must_use]
-    pub const fn file_name(self) -> &'static str {
-        match self {
-            Self::Device => "id_ed25519",
-            Self::Agent => "agent_ed25519",
-        }
+    pub fn file_name(self, algorithm: KeyAlgorithm) -> String {
+        let prefix = match self {
+            Self::Device => "id",
+            Self::Agent => "agent",
+        };
+        format!("{prefix}_{}", algorithm.file_stem())
+    }
+
+    /// Every file name a key of this kind may have, newest type first.
+    #[must_use]
+    pub fn file_names(self) -> Vec<String> {
+        let mut names = KeyAlgorithm::ALL
+            .map(|algorithm| self.file_name(algorithm))
+            .to_vec();
+        names.dedup();
+        names
+    }
+
+    /// The kind's key in `directory`: the first file of `file_names` that
+    /// `exists`, else where a key of the fallback type would be.
+    #[must_use]
+    pub fn current_path(self, directory: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
+        self.file_names()
+            .into_iter()
+            .map(|name| directory.join(name))
+            .find(|path| exists(path))
+            .unwrap_or_else(|| directory.join(self.file_name(KeyAlgorithm::FALLBACK)))
     }
 
     /// How messages name the key.
@@ -145,6 +177,15 @@ pub enum KeyProtection {
     Unprotected,
 }
 
+/// What mm records beside a key it made: which generation of the kind's
+/// key it is, and when it was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct KeyVersion {
+    pub generation: u32,
+    pub created_unix_ms: i64,
+}
+
 /// One of this device's keys.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ManagedKey {
@@ -154,6 +195,14 @@ pub struct ManagedKey {
     pub public_key: String,
     pub fingerprint: String,
     pub protection: KeyProtection,
+    pub algorithm: KeyAlgorithm,
+    /// 1 for the kind's first key, one more for each rotation. A key made
+    /// before mm recorded versions counts as 1.
+    pub generation: u32,
+    /// When mm made the key; for a key made before mm recorded it, when
+    /// the key file was last written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_unix_ms: Option<i64>,
 }
 
 impl ManagedKey {
@@ -210,6 +259,9 @@ pub struct KeyChangeStep {
     pub kind: ManagedKeyKind,
     pub fingerprint: String,
     pub change: KeyChange,
+    /// The type of the new key, when the change makes one of another type.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub algorithm: Option<KeyAlgorithm>,
     /// Where the passphrase will be afterwards.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vault: Option<KeyVaultKind>,
@@ -234,7 +286,10 @@ impl KeyChangeStep {
                 "replace {key} with a new key; its passphrase goes to {vault}. Hosts refuse this device until an admin registers the new public key"
             ),
             KeyChange::Stage => format!(
-                "make a new key beside {key}; its passphrase goes to {vault}. mm offers both keys until `mm key rotate{} --finish`, so hosts keep accepting this device while the users file and the hosts take the new key",
+                "make a new {}key beside {key}; its passphrase goes to {vault}. mm offers both keys until `mm key rotate{} --finish`, so hosts keep accepting this device while the users file and the hosts take the new key",
+                self.algorithm
+                    .map(|algorithm| format!("{algorithm} "))
+                    .unwrap_or_default(),
                 self.kind.flag()
             ),
             KeyChange::Finish => format!(

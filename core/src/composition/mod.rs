@@ -27,6 +27,7 @@ mod host_platform;
 mod host_secrets;
 mod host_values;
 pub use host_values::AgeValueSealer;
+mod key_reach;
 mod keys;
 mod mesh;
 mod metrics;
@@ -58,6 +59,7 @@ mod targets;
 mod telemetry;
 pub use telemetry::install_timing_trace;
 mod update_steps;
+pub(crate) use key_reach::key_upgrade_service;
 pub(crate) use update_steps::update_follow_up_service;
 
 use std::path::{Path, PathBuf};

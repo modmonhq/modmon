@@ -1871,6 +1871,12 @@ _mm() {
             mm__subcmd__help__subcmd__key,show)
                 cmd="mm__subcmd__help__subcmd__key__subcmd__show"
                 ;;
+            mm__subcmd__help__subcmd__key,status)
+                cmd="mm__subcmd__help__subcmd__key__subcmd__status"
+                ;;
+            mm__subcmd__help__subcmd__key,upgrade)
+                cmd="mm__subcmd__help__subcmd__key__subcmd__upgrade"
+                ;;
             mm__subcmd__help__subcmd__mcp,serve)
                 cmd="mm__subcmd__help__subcmd__mcp__subcmd__serve"
                 ;;
@@ -2303,6 +2309,12 @@ _mm() {
             mm__subcmd__key,show)
                 cmd="mm__subcmd__key__subcmd__show"
                 ;;
+            mm__subcmd__key,status)
+                cmd="mm__subcmd__key__subcmd__status"
+                ;;
+            mm__subcmd__key,upgrade)
+                cmd="mm__subcmd__key__subcmd__upgrade"
+                ;;
             mm__subcmd__key__subcmd__help,create)
                 cmd="mm__subcmd__key__subcmd__help__subcmd__create"
                 ;;
@@ -2320,6 +2332,12 @@ _mm() {
                 ;;
             mm__subcmd__key__subcmd__help,show)
                 cmd="mm__subcmd__key__subcmd__help__subcmd__show"
+                ;;
+            mm__subcmd__key__subcmd__help,status)
+                cmd="mm__subcmd__key__subcmd__help__subcmd__status"
+                ;;
+            mm__subcmd__key__subcmd__help,upgrade)
+                cmd="mm__subcmd__key__subcmd__help__subcmd__upgrade"
                 ;;
             mm__subcmd__mcp,help)
                 cmd="mm__subcmd__mcp__subcmd__help"
@@ -16181,7 +16199,7 @@ _mm() {
             return 0
             ;;
         mm__subcmd__help__subcmd__key)
-            opts="create show protect rotate remove"
+            opts="create status upgrade show protect rotate remove"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -16251,6 +16269,34 @@ _mm() {
             return 0
             ;;
         mm__subcmd__help__subcmd__key__subcmd__show)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mm__subcmd__help__subcmd__key__subcmd__status)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mm__subcmd__help__subcmd__key__subcmd__upgrade)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -19115,7 +19161,7 @@ _mm() {
             return 0
             ;;
         mm__subcmd__key)
-            opts="-e -h -V --root --environment --runtime --target --mm-home --output --help --version create show protect rotate remove help"
+            opts="-e -h -V --root --environment --runtime --target --mm-home --output --help --version create status upgrade show protect rotate remove help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -19157,12 +19203,16 @@ _mm() {
             return 0
             ;;
         mm__subcmd__key__subcmd__create)
-            opts="-e -h -V --security-key --agent --root --environment --runtime --target --mm-home --output --help --version"
+            opts="-e -h -V --security-key --agent --algorithm --root --environment --runtime --target --mm-home --output --help --version"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
             case "${prev}" in
+                --algorithm)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
                 --root)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
@@ -19199,7 +19249,7 @@ _mm() {
             return 0
             ;;
         mm__subcmd__key__subcmd__help)
-            opts="create show protect rotate remove help"
+            opts="create status upgrade show protect rotate remove help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -19283,6 +19333,34 @@ _mm() {
             return 0
             ;;
         mm__subcmd__key__subcmd__help__subcmd__show)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mm__subcmd__key__subcmd__help__subcmd__status)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mm__subcmd__key__subcmd__help__subcmd__upgrade)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -19441,6 +19519,94 @@ _mm() {
                 return 0
             fi
             case "${prev}" in
+                --root)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --environment)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                -e)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --runtime)
+                    COMPREPLY=($(compgen -W "podman-compose docker-compose" -- "${cur}"))
+                    return 0
+                    ;;
+                --target)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --mm-home)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --output)
+                    COMPREPLY=($(compgen -W "human json" -- "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mm__subcmd__key__subcmd__status)
+            opts="-e -h -V --root --environment --runtime --target --mm-home --output --help --version"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --root)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --environment)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                -e)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --runtime)
+                    COMPREPLY=($(compgen -W "podman-compose docker-compose" -- "${cur}"))
+                    return 0
+                    ;;
+                --target)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --mm-home)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --output)
+                    COMPREPLY=($(compgen -W "human json" -- "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mm__subcmd__key__subcmd__upgrade)
+            opts="-e -h -V --plan --yes --root --environment --runtime --target --mm-home --output --help --version"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --plan)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
                 --root)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0

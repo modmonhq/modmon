@@ -29,7 +29,10 @@ mod environment;
 mod gate;
 mod host_binaries;
 mod keys;
-pub use keys::{KeyOutcome, KeyService, KeyServiceDependencies, VaultPreference};
+pub use keys::{
+    KeyOutcome, KeyService, KeyServiceDependencies, KeyUpgradeOutcome, KeyUpgradeService,
+    UPGRADE_COMMAND, VaultPreference,
+};
 mod metrics;
 pub use metrics::{MetricsSampler, NodeMetrics, Sampled};
 mod node_metrics;

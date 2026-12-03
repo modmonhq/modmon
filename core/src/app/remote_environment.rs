@@ -23,6 +23,8 @@ mod cancel;
 mod delivery;
 #[path = "remote_environment/ingress.rs"]
 mod ingress;
+#[path = "remote_environment/key_hosts.rs"]
+mod key_hosts;
 #[path = "remote_environment/mesh.rs"]
 mod mesh;
 #[path = "remote_environment/networks.rs"]

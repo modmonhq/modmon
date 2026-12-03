@@ -5073,6 +5073,8 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             [CompletionResult]::new('-V', '-V ', [CompletionResultType]::ParameterName, 'Print version')
             [CompletionResult]::new('--version', '--version', [CompletionResultType]::ParameterName, 'Print version')
             [CompletionResult]::new('create', 'create', [CompletionResultType]::ParameterValue, 'Create this device''s SSH key under MM_HOME, encrypted under a passphrase mm keeps in the system keychain. mm never uses ~/.ssh')
+            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show each key''s type, generation and age, and whether it is due for a new key or a newer type')
+            [CompletionResult]::new('upgrade', 'upgrade', [CompletionResultType]::ParameterValue, 'Bring this device''s keys to the newest type every host of the project takes, and replace keys past their age (reviewed). Run it again after `mm team join` and `mm team sync`: it finishes the rotation once every host signs the device in with the new key')
             [CompletionResult]::new('show', 'show', [CompletionResultType]::ParameterValue, 'Print this device''s public key and fingerprint for the users file, and how the key is protected')
             [CompletionResult]::new('protect', 'protect', [CompletionResultType]::ParameterValue, 'Encrypt this device''s plain keys in place (reviewed). Public keys stay the same, so no host access changes')
             [CompletionResult]::new('rotate', 'rotate', [CompletionResultType]::ParameterValue, 'Replace a key with a new one (reviewed), without losing access: the new key is made beside the current one and mm offers both until you finish the rotation')
@@ -5081,6 +5083,7 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             break
         }
         'mm;key;create' {
+            [CompletionResult]::new('--algorithm', '--algorithm', [CompletionResultType]::ParameterName, 'The key type: ssh-mldsa44-ed25519 (needs OpenSSH 10.6 here and on the hosts) or ssh-ed25519. Default: the newest this device makes')
             [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'Project root or a path inside the project')
             [CompletionResult]::new('-e', '-e', [CompletionResultType]::ParameterName, 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)')
             [CompletionResult]::new('--environment', '--environment', [CompletionResultType]::ParameterName, 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)')
@@ -5090,6 +5093,36 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             [CompletionResult]::new('--output', '--output', [CompletionResultType]::ParameterName, 'Human text or machine-readable JSON. JSON errors stay JSON')
             [CompletionResult]::new('--security-key', '--security-key', [CompletionResultType]::ParameterName, 'Use a FIDO2 security key (sk-ssh-ed25519); touch it when asked')
             [CompletionResult]::new('--agent', '--agent', [CompletionResultType]::ParameterName, 'Create the key `mm mcp serve` uses instead: a separate key for your AI agent, limited on the host by the `agents:` block')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('-V', '-V ', [CompletionResultType]::ParameterName, 'Print version')
+            [CompletionResult]::new('--version', '--version', [CompletionResultType]::ParameterName, 'Print version')
+            break
+        }
+        'mm;key;status' {
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'Project root or a path inside the project')
+            [CompletionResult]::new('-e', '-e', [CompletionResultType]::ParameterName, 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)')
+            [CompletionResult]::new('--environment', '--environment', [CompletionResultType]::ParameterName, 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)')
+            [CompletionResult]::new('--runtime', '--runtime', [CompletionResultType]::ParameterName, 'Ephemeral runtime adapter for this invocation only')
+            [CompletionResult]::new('--target', '--target', [CompletionResultType]::ParameterName, 'Ephemeral target name for this invocation only')
+            [CompletionResult]::new('--mm-home', '--mm-home', [CompletionResultType]::ParameterName, 'Directory containing mm''s local state and target catalog')
+            [CompletionResult]::new('--output', '--output', [CompletionResultType]::ParameterName, 'Human text or machine-readable JSON. JSON errors stay JSON')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('-V', '-V ', [CompletionResultType]::ParameterName, 'Print version')
+            [CompletionResult]::new('--version', '--version', [CompletionResultType]::ParameterName, 'Print version')
+            break
+        }
+        'mm;key;upgrade' {
+            [CompletionResult]::new('--plan', '--plan', [CompletionResultType]::ParameterName, 'Exact hash printed by an earlier review of the same change')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'Project root or a path inside the project')
+            [CompletionResult]::new('-e', '-e', [CompletionResultType]::ParameterName, 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)')
+            [CompletionResult]::new('--environment', '--environment', [CompletionResultType]::ParameterName, 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)')
+            [CompletionResult]::new('--runtime', '--runtime', [CompletionResultType]::ParameterName, 'Ephemeral runtime adapter for this invocation only')
+            [CompletionResult]::new('--target', '--target', [CompletionResultType]::ParameterName, 'Ephemeral target name for this invocation only')
+            [CompletionResult]::new('--mm-home', '--mm-home', [CompletionResultType]::ParameterName, 'Directory containing mm''s local state and target catalog')
+            [CompletionResult]::new('--output', '--output', [CompletionResultType]::ParameterName, 'Human text or machine-readable JSON. JSON errors stay JSON')
+            [CompletionResult]::new('--yes', '--yes', [CompletionResultType]::ParameterName, 'Apply the exact reviewed plan')
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             [CompletionResult]::new('-V', '-V ', [CompletionResultType]::ParameterName, 'Print version')
@@ -5165,6 +5198,8 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
         }
         'mm;key;help' {
             [CompletionResult]::new('create', 'create', [CompletionResultType]::ParameterValue, 'Create this device''s SSH key under MM_HOME, encrypted under a passphrase mm keeps in the system keychain. mm never uses ~/.ssh')
+            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show each key''s type, generation and age, and whether it is due for a new key or a newer type')
+            [CompletionResult]::new('upgrade', 'upgrade', [CompletionResultType]::ParameterValue, 'Bring this device''s keys to the newest type every host of the project takes, and replace keys past their age (reviewed). Run it again after `mm team join` and `mm team sync`: it finishes the rotation once every host signs the device in with the new key')
             [CompletionResult]::new('show', 'show', [CompletionResultType]::ParameterValue, 'Print this device''s public key and fingerprint for the users file, and how the key is protected')
             [CompletionResult]::new('protect', 'protect', [CompletionResultType]::ParameterValue, 'Encrypt this device''s plain keys in place (reviewed). Public keys stay the same, so no host access changes')
             [CompletionResult]::new('rotate', 'rotate', [CompletionResultType]::ParameterValue, 'Replace a key with a new one (reviewed), without losing access: the new key is made beside the current one and mm offers both until you finish the rotation')
@@ -5173,6 +5208,12 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             break
         }
         'mm;key;help;create' {
+            break
+        }
+        'mm;key;help;status' {
+            break
+        }
+        'mm;key;help;upgrade' {
             break
         }
         'mm;key;help;show' {
@@ -7121,6 +7162,8 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
         }
         'mm;help;key' {
             [CompletionResult]::new('create', 'create', [CompletionResultType]::ParameterValue, 'Create this device''s SSH key under MM_HOME, encrypted under a passphrase mm keeps in the system keychain. mm never uses ~/.ssh')
+            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show each key''s type, generation and age, and whether it is due for a new key or a newer type')
+            [CompletionResult]::new('upgrade', 'upgrade', [CompletionResultType]::ParameterValue, 'Bring this device''s keys to the newest type every host of the project takes, and replace keys past their age (reviewed). Run it again after `mm team join` and `mm team sync`: it finishes the rotation once every host signs the device in with the new key')
             [CompletionResult]::new('show', 'show', [CompletionResultType]::ParameterValue, 'Print this device''s public key and fingerprint for the users file, and how the key is protected')
             [CompletionResult]::new('protect', 'protect', [CompletionResultType]::ParameterValue, 'Encrypt this device''s plain keys in place (reviewed). Public keys stay the same, so no host access changes')
             [CompletionResult]::new('rotate', 'rotate', [CompletionResultType]::ParameterValue, 'Replace a key with a new one (reviewed), without losing access: the new key is made beside the current one and mm offers both until you finish the rotation')
@@ -7128,6 +7171,12 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             break
         }
         'mm;help;key;create' {
+            break
+        }
+        'mm;help;key;status' {
+            break
+        }
+        'mm;help;key;upgrade' {
             break
         }
         'mm;help;key;show' {

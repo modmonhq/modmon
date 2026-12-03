@@ -84,6 +84,15 @@ anything, it checks the host's protocol first and stops with the same code:
 node 'app-1' (203.0.113.11:22) runs mmd 0.1.1, which does not support <the feature>; upgrade it with `mm target setup plan --upgrade` and apply that plan with --upgrade
 ```
 
+## Key types
+
+`ssh-mldsa44-ed25519` keys need OpenSSH 10.6 or newer on both sides and
+`mmd` 0.2.0 or newer on the host; `mmd` 0.1.4 and older refuse a users file
+that lists one, and `mm` 0.1.4 and older refuse it in `mm config validate`.
+Hosts and devices that are not there yet keep working on `ssh-ed25519`.
+`mm key upgrade` checks each host of the project before it moves a key, and
+names the hosts that hold it back with the command that upgrades them.
+
 ## Plans
 
 A deployment plan records the protocol of the session that made it. Anyone

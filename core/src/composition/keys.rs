@@ -52,9 +52,9 @@ fn keys_directory(home: &MmHome) -> PathBuf {
     home.identities_directory.join("ssh")
 }
 
-/// This device's mm-managed SSH key: `MM_HOME/identities/ssh/id_ed25519`.
+/// This device's mm-managed SSH key: `MM_HOME/identities/ssh/id_<type>`.
 pub(crate) fn device_key_path(home: &MmHome) -> PathBuf {
-    keys_directory(home).join(ManagedKeyKind::Device.file_name())
+    ManagedKeyKind::Device.current_path(&keys_directory(home), Path::is_file)
 }
 
 /// This device's mm-managed SSH key.
@@ -67,10 +67,10 @@ pub struct DeviceKey {
 }
 
 /// The key `mm mcp serve` reaches remote environments with:
-/// `MM_HOME/identities/ssh/agent_ed25519`. The users file lists it with
+/// `MM_HOME/identities/ssh/agent_<type>`. The users file lists it with
 /// `agent: true`.
 pub(crate) fn agent_key_path(home: &MmHome) -> PathBuf {
-    keys_directory(home).join(ManagedKeyKind::Agent.file_name())
+    ManagedKeyKind::Agent.current_path(&keys_directory(home), Path::is_file)
 }
 
 /// The public half of this device's key, read without asking a vault.

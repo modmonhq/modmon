@@ -183,6 +183,22 @@ projects:
   has to send, and `mesh: true` with a `mesh-token-file` of its own to serve
   every project's metrics to the other hosts of the cluster.
   See [collect node and service metrics](./how-to/metrics.md#settings-in-the-host-policy).
+- **`keys`**, at the top of the file, limits users' keys. `refuse-after-days`
+  is how long the host accepts a key, counted from when its `mmd` first saw
+  the key in a users file; 730 by default. `refuse-algorithms` lists key
+  types the host refuses, such as `ssh-ed25519` once every device moved to
+  `ssh-mldsa44-ed25519` with `mm key upgrade`. Break-glass keys never age
+  out, and the host refuses a policy that refuses a break-glass key's type:
+
+  ```yaml
+  keys:
+    refuse-after-days: 365
+    refuse-algorithms: [ssh-ed25519]
+  ```
+
+  A `ssh-mldsa44-ed25519` key, as a user's or a break-glass key, needs
+  OpenSSH 10.6 or newer on the host; `mmd` 0.1.4 and older refuse it in a
+  users file. See [key types and age](./remote-access.md#key-types-versions-and-age).
 - **`keep-commits`**, at the top of the file, is how many of each
   environment's recent commit trees stay besides the ones a deployment needs;
   3 by default. See [keep the host's disk from filling](#keep-the-hosts-disk-from-filling).

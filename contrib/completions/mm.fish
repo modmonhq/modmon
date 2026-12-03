@@ -1670,22 +1670,25 @@ complete -c mm -n "__fish_mm_using_subcommand forward; and __fish_seen_subcomman
 complete -c mm -n "__fish_mm_using_subcommand forward; and __fish_seen_subcommand_from help" -f -a "remove" -d 'Remove a saved forward'
 complete -c mm -n "__fish_mm_using_subcommand forward; and __fish_seen_subcommand_from help" -f -a "up" -d 'Start every saved forward marked --auto'
 complete -c mm -n "__fish_mm_using_subcommand forward; and __fish_seen_subcommand_from help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
-complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create show protect rotate remove help" -l root -d 'Project root or a path inside the project' -r -F
-complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create show protect rotate remove help" -s e -l environment -d 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)' -r
-complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create show protect rotate remove help" -l runtime -d 'Ephemeral runtime adapter for this invocation only' -r -f -a "podman-compose\t''
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -l root -d 'Project root or a path inside the project' -r -F
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -s e -l environment -d 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)' -r
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -l runtime -d 'Ephemeral runtime adapter for this invocation only' -r -f -a "podman-compose\t''
 docker-compose\t''"
-complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create show protect rotate remove help" -l target -d 'Ephemeral target name for this invocation only' -r
-complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create show protect rotate remove help" -l mm-home -d 'Directory containing mm\'s local state and target catalog' -r -F
-complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create show protect rotate remove help" -l output -d 'Human text or machine-readable JSON. JSON errors stay JSON' -r -f -a "human\t''
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -l target -d 'Ephemeral target name for this invocation only' -r
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -l mm-home -d 'Directory containing mm\'s local state and target catalog' -r -F
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -l output -d 'Human text or machine-readable JSON. JSON errors stay JSON' -r -f -a "human\t''
 json\t''"
-complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create show protect rotate remove help" -s h -l help -d 'Print help'
-complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create show protect rotate remove help" -s V -l version -d 'Print version'
-complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create show protect rotate remove help" -f -a "create" -d 'Create this device\'s SSH key under MM_HOME, encrypted under a passphrase mm keeps in the system keychain. mm never uses ~/.ssh'
-complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create show protect rotate remove help" -f -a "show" -d 'Print this device\'s public key and fingerprint for the users file, and how the key is protected'
-complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create show protect rotate remove help" -f -a "protect" -d 'Encrypt this device\'s plain keys in place (reviewed). Public keys stay the same, so no host access changes'
-complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create show protect rotate remove help" -f -a "rotate" -d 'Replace a key with a new one (reviewed), without losing access: the new key is made beside the current one and mm offers both until you finish the rotation'
-complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create show protect rotate remove help" -f -a "remove" -d 'Delete a key and its passphrase from this device (reviewed)'
-complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create show protect rotate remove help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -s h -l help -d 'Print help'
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -s V -l version -d 'Print version'
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -f -a "create" -d 'Create this device\'s SSH key under MM_HOME, encrypted under a passphrase mm keeps in the system keychain. mm never uses ~/.ssh'
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -f -a "status" -d 'Show each key\'s type, generation and age, and whether it is due for a new key or a newer type'
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -f -a "upgrade" -d 'Bring this device\'s keys to the newest type every host of the project takes, and replace keys past their age (reviewed). Run it again after `mm team join` and `mm team sync`: it finishes the rotation once every host signs the device in with the new key'
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -f -a "show" -d 'Print this device\'s public key and fingerprint for the users file, and how the key is protected'
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -f -a "protect" -d 'Encrypt this device\'s plain keys in place (reviewed). Public keys stay the same, so no host access changes'
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -f -a "rotate" -d 'Replace a key with a new one (reviewed), without losing access: the new key is made beside the current one and mm offers both until you finish the rotation'
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -f -a "remove" -d 'Delete a key and its passphrase from this device (reviewed)'
+complete -c mm -n "__fish_mm_using_subcommand key; and not __fish_seen_subcommand_from create status upgrade show protect rotate remove help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from create" -l algorithm -d 'The key type: ssh-mldsa44-ed25519 (needs OpenSSH 10.6 here and on the hosts) or ssh-ed25519. Default: the newest this device makes' -r
 complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from create" -l root -d 'Project root or a path inside the project' -r -F
 complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from create" -s e -l environment -d 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)' -r
 complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from create" -l runtime -d 'Ephemeral runtime adapter for this invocation only' -r -f -a "podman-compose\t''
@@ -1698,6 +1701,28 @@ complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_fr
 complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from create" -l agent -d 'Create the key `mm mcp serve` uses instead: a separate key for your AI agent, limited on the host by the `agents:` block'
 complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from create" -s h -l help -d 'Print help'
 complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from create" -s V -l version -d 'Print version'
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from status" -l root -d 'Project root or a path inside the project' -r -F
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from status" -s e -l environment -d 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)' -r
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from status" -l runtime -d 'Ephemeral runtime adapter for this invocation only' -r -f -a "podman-compose\t''
+docker-compose\t''"
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from status" -l target -d 'Ephemeral target name for this invocation only' -r
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from status" -l mm-home -d 'Directory containing mm\'s local state and target catalog' -r -F
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from status" -l output -d 'Human text or machine-readable JSON. JSON errors stay JSON' -r -f -a "human\t''
+json\t''"
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from status" -s h -l help -d 'Print help'
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from status" -s V -l version -d 'Print version'
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from upgrade" -l plan -d 'Exact hash printed by an earlier review of the same change' -r
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from upgrade" -l root -d 'Project root or a path inside the project' -r -F
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from upgrade" -s e -l environment -d 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)' -r
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from upgrade" -l runtime -d 'Ephemeral runtime adapter for this invocation only' -r -f -a "podman-compose\t''
+docker-compose\t''"
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from upgrade" -l target -d 'Ephemeral target name for this invocation only' -r
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from upgrade" -l mm-home -d 'Directory containing mm\'s local state and target catalog' -r -F
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from upgrade" -l output -d 'Human text or machine-readable JSON. JSON errors stay JSON' -r -f -a "human\t''
+json\t''"
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from upgrade" -l yes -d 'Apply the exact reviewed plan'
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from upgrade" -s h -l help -d 'Print help'
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from upgrade" -s V -l version -d 'Print version'
 complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from show" -l root -d 'Project root or a path inside the project' -r -F
 complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from show" -s e -l environment -d 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)' -r
 complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from show" -l runtime -d 'Ephemeral runtime adapter for this invocation only' -r -f -a "podman-compose\t''
@@ -1750,6 +1775,8 @@ complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_fr
 complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from remove" -s h -l help -d 'Print help'
 complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from remove" -s V -l version -d 'Print version'
 complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from help" -f -a "create" -d 'Create this device\'s SSH key under MM_HOME, encrypted under a passphrase mm keeps in the system keychain. mm never uses ~/.ssh'
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from help" -f -a "status" -d 'Show each key\'s type, generation and age, and whether it is due for a new key or a newer type'
+complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from help" -f -a "upgrade" -d 'Bring this device\'s keys to the newest type every host of the project takes, and replace keys past their age (reviewed). Run it again after `mm team join` and `mm team sync`: it finishes the rotation once every host signs the device in with the new key'
 complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from help" -f -a "show" -d 'Print this device\'s public key and fingerprint for the users file, and how the key is protected'
 complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from help" -f -a "protect" -d 'Encrypt this device\'s plain keys in place (reviewed). Public keys stay the same, so no host access changes'
 complete -c mm -n "__fish_mm_using_subcommand key; and __fish_seen_subcommand_from help" -f -a "rotate" -d 'Replace a key with a new one (reviewed), without losing access: the new key is made beside the current one and mm offers both until you finish the rotation'
@@ -2284,6 +2311,8 @@ complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_f
 complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_from forward" -f -a "remove" -d 'Remove a saved forward'
 complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_from forward" -f -a "up" -d 'Start every saved forward marked --auto'
 complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_from key" -f -a "create" -d 'Create this device\'s SSH key under MM_HOME, encrypted under a passphrase mm keeps in the system keychain. mm never uses ~/.ssh'
+complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_from key" -f -a "status" -d 'Show each key\'s type, generation and age, and whether it is due for a new key or a newer type'
+complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_from key" -f -a "upgrade" -d 'Bring this device\'s keys to the newest type every host of the project takes, and replace keys past their age (reviewed). Run it again after `mm team join` and `mm team sync`: it finishes the rotation once every host signs the device in with the new key'
 complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_from key" -f -a "show" -d 'Print this device\'s public key and fingerprint for the users file, and how the key is protected'
 complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_from key" -f -a "protect" -d 'Encrypt this device\'s plain keys in place (reviewed). Public keys stay the same, so no host access changes'
 complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_from key" -f -a "rotate" -d 'Replace a key with a new one (reviewed), without losing access: the new key is made beside the current one and mm offers both until you finish the rotation'

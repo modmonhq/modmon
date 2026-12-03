@@ -67,7 +67,8 @@ pub use gate::{
     ProvisionedCapSite,
 };
 pub use keys::{
-    KeptConnections, KeyEntry, KeyFileFacts, KeyFiles, KeyUnlock, KeyVault, NewKeyProtection,
+    KeptConnections, KeyEntry, KeyFileFacts, KeyFiles, KeyReachSource, KeyUnlock, KeyVault,
+    NewKeyProtection,
 };
 pub use mcp::{McpAuditJournal, McpUseCases};
 pub use mesh::MeshHost;

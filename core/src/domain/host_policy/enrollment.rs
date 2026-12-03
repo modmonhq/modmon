@@ -33,6 +33,7 @@ impl HostPolicy {
             exposed_runtime: None,
             metrics: None,
             keep_commits: None,
+            keys: None,
         }
     }
 

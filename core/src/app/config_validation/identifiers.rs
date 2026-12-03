@@ -89,6 +89,11 @@ pub(super) fn looks_sensitive_filename(name: &str) -> bool {
         || name.starts_with(".env.")
         || matches!(
             name,
-            "id_rsa" | "id_ed25519" | "id_ecdsa" | "id_dsa" | "age-identity.txt"
+            "id_rsa"
+                | "id_ed25519"
+                | "id_mldsa44_ed25519"
+                | "id_ecdsa"
+                | "id_dsa"
+                | "age-identity.txt"
         )
 }

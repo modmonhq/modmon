@@ -63,6 +63,7 @@ fn record(environment: &str, level: AccessLevel) -> Result<EnvironmentAccessReco
                     public_key: key.openssh(),
                     fingerprint: key.fingerprint,
                     expires_at_unix_ms: Some(4_102_444_800_000),
+                    first_seen_unix_ms: None,
                 }],
                 access: EnvironmentAccess::level(level),
                 agent: None,
