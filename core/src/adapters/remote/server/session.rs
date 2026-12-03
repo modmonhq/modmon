@@ -146,9 +146,10 @@ impl RemoteDaemon {
             return Ok(());
         };
         let method_name = prepared.method.name();
+        let mutation = prepared.method.is_mutation();
         let _phase = crate::app::timing::phase_of("request", &method_name);
         let context = prepared.context;
-        self.audit(&context, method_name, "authorized", None)?;
+        unwritten_for_read(mutation, self.audit(&context, method_name, "authorized", None))?;
         // A request that changes the host waits its turn first. One that
         // is refused there changed nothing.
         let (abort, registration) = futures_util::future::AbortHandle::new_pair();
@@ -168,7 +169,7 @@ impl RemoteDaemon {
             }
             Err(error) => RequestOutcome::Failed(error, false),
         };
-        self.conclude(writer, &context, method_name, outcome).await
+        self.conclude(writer, &context, (method_name, mutation), outcome).await
     }
 
     async fn authenticate_relay<R, W>(
@@ -316,7 +317,8 @@ impl RemoteDaemon {
             return Ok(None);
         }
         bind_principal(&mut request.method, &principal.name);
-        if let Err(error) = self.journal.begin_request(request.operation_nonce, request.request_id) {
+        let begun = self.journal.begin_request(request.operation_nonce, request.request_id);
+        if let Err(error) = unwritten_for_read(request.method.is_mutation(), begun) {
             send_operation_error(writer, (request.protocol, request.request_id), &error, MutationState::NotStarted).await?;
             return Ok(None);
         }
