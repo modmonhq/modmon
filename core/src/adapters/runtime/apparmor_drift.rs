@@ -73,12 +73,19 @@ fn compose_models(target: &RuntimeTarget) -> Option<Vec<serde_yaml_ng::Value>> {
         .compose_files
         .iter()
         .map(|path| {
-            let bytes = crate::domain::path_policy::read_regular_file(path, MAX_COMPOSE_FILE_BYTES)
-                .ok()
-                .flatten()?;
-            let mut model = serde_yaml_ng::from_slice::<serde_yaml_ng::Value>(&bytes).ok()?;
-            model.apply_merge().ok()?;
-            Some(model)
+            let bytes =
+                match crate::domain::path_policy::read_regular_file(path, MAX_COMPOSE_FILE_BYTES) {
+                    Ok(Some(bytes)) => bytes,
+                    Ok(None) | Err(_) => return None,
+                };
+            let mut model = match serde_yaml_ng::from_slice::<serde_yaml_ng::Value>(&bytes) {
+                Ok(model) => model,
+                Err(_) => return None,
+            };
+            match model.apply_merge() {
+                Ok(()) => Some(model),
+                Err(_) => None,
+            }
         })
         .collect()
 }
