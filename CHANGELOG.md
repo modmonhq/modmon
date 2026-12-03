@@ -13,6 +13,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `mm target nodes` and `mm doctor` warn when a node's root filesystem, mm's
   state, its commit trees, or the engine's image store is nearly full
   (`MM_NODE_DISK_NEARLY_FULL`, `MM_NODE_DISK_FULL`).
+- `ssh-mldsa44-ed25519` keys, the post-quantum hybrid of OpenSSH 10.6:
+  `mm key create` makes one where this device's OpenSSH makes it
+  (`--algorithm` picks the type), and users files and break-glass keys take
+  it on hosts with this `mmd` and OpenSSH 10.6.
+- Each managed key records its generation and age. `mm key status`,
+  `mm doctor` (`MM_KEY_AGING`, `MM_KEY_EXPIRED`, `MM_KEY_OLDER_TYPE`) and the
+  MCP read `keys` show them.
+- `mm key upgrade` moves the device and agent keys to the newest type every
+  host of the project takes, and replaces keys past their age, through the
+  staged rotation; it names each host that holds a key back.
+- `keys:` in `/etc/mm/host.yaml`: `refuse-after-days` (730 by default) and
+  `refuse-algorithms`.
+
+### Changed
+
+- A host stops accepting a user's key 730 days after its `mmd` first saw the
+  key in a users file, unless `keys.refuse-after-days` in its host policy
+  says otherwise. Keys a host already has count from its first team sync or
+  deployment on this `mmd`. Break-glass keys never age out.
 
 ### Fixed
 

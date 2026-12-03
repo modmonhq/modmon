@@ -325,7 +325,11 @@ the warning `MM_KEY_UNPROTECTED` names a plain key (`mm key protect` encrypts
 it), the error `MM_KEY_PASSPHRASE_MISSING` an encrypted key whose passphrase
 the vault no longer has (`mm key rotate`), the warning
 `MM_KEY_ROTATION_PENDING` a rotation that was started and not finished
-(`mm key rotate --finish`), and `MM_KEY_PASSPHRASE_IN_FILE` a
+(`mm key upgrade` or `mm key rotate --finish`), the warnings `MM_KEY_AGING`
+and `MM_KEY_EXPIRED` a key older than 365 or 730 days, the note
+`MM_KEY_OLDER_TYPE` an `ssh-ed25519` key on a device that makes
+`ssh-mldsa44-ed25519` keys (each fixed by `mm key upgrade`), and
+`MM_KEY_PASSPHRASE_IN_FILE` a
 passphrase kept in a file beside the key: a warning where a system keychain
 is available, a note where there is none or where `MM_KEY_VAULT=file` chose
 the file, and the message says which. See

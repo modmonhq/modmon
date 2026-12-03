@@ -4557,6 +4557,8 @@ Usage: key <COMMAND>
 
 Commands:
   create   Create this device's SSH key under MM_HOME, encrypted under a passphrase mm keeps in the system keychain. mm never uses ~/.ssh
+  status   Show each key's type, generation and age, and whether it is due for a new key or a newer type
+  upgrade  Bring this device's keys to the newest type every host of the project takes, and replace keys past their age (reviewed). Run it again after `mm team join` and `mm team sync`: it finishes the rotation once every host signs the device in with the new key
   show     Print this device's public key and fingerprint for the users file, and how the key is protected
   protect  Encrypt this device's plain keys in place (reviewed). Public keys stay the same, so no host access changes
   rotate   Replace a key with a new one (reviewed), without losing access: the new key is made beside the current one and mm offers both until you finish the rotation
@@ -4590,8 +4592,49 @@ Options:
       --agent
           Create the key `mm mcp serve` uses instead: a separate key for your AI agent, limited on the host by the `agents:` block
 
+      --algorithm <TYPE>
+          The key type: ssh-mldsa44-ed25519 (needs OpenSSH 10.6 here and on the hosts) or ssh-ed25519. Default: the newest this device makes
+
   -h, --help
           Print help
+```
+
+### `mm key status`
+
+```text
+Show each key's type, generation and age, and whether it is due for a new key or a newer type
+
+Usage: status
+
+Options:
+  -h, --help
+          Print help
+```
+
+### `mm key upgrade`
+
+```text
+Bring this device's keys to the newest type every host of the project takes, and replace keys past their age (reviewed). Run it again after `mm team join` and `mm team sync`: it finishes the rotation once every host signs the device in with the new key
+
+Usage: upgrade [OPTIONS]
+
+Options:
+      --plan <HASH>
+          Exact hash printed by an earlier review of the same change
+
+      --yes
+          Apply the exact reviewed plan
+
+  -h, --help
+          Print help
+
+Examples:
+  mm key upgrade
+  mm key upgrade --plan HASH --yes
+  mm team join
+  mm team sync
+  mm key upgrade
+  mm key upgrade --plan HASH --yes
 ```
 
 ### `mm key show`

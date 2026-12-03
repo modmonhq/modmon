@@ -53,8 +53,11 @@ users:
 
 Rules:
 
-- User names match `[a-z][a-z0-9-]*`. Keys are `ssh-ed25519` or
-  `sk-ssh-ed25519@openssh.com`; RSA and ECDSA are rejected.
+- User names match `[a-z][a-z0-9-]*`. Keys are `ssh-mldsa44-ed25519`,
+  `ssh-ed25519` or `sk-ssh-ed25519@openssh.com`; RSA and ECDSA are rejected.
+  A `ssh-mldsa44-ed25519` key works only on hosts with `mmd` 0.2.0 and
+  OpenSSH 10.6 or newer, and everyone who validates the users file needs
+  `mm` 0.2.0; see [key types and age](#key-types-versions-and-age).
 - A key belongs to one user. An environment's own entry overrides `*`.
 - `mm config validate` checks the users file, and the host checks it again.
 - `mm.overrides.yaml` cannot set `users`, `agents`, or `deploy-from`.
@@ -137,7 +140,7 @@ Where the passphrase is kept:
 | --- | --- |
 | Linux with a desktop session | The Secret Service (GNOME Keyring, KWallet), through `secret-tool`. Install `libsecret-tools` on Debian and Ubuntu; Fedora's `libsecret` includes it. |
 | macOS | The login keychain, through `security`. |
-| No keychain: a server, a container, an SSH session without a desktop | The file `id_ed25519.passphrase` beside the key, readable by you alone. `mm key create` says so when it happens. |
+| No keychain: a server, a container, an SSH session without a desktop | The file `<key>.passphrase` beside the key, such as `id_ed25519.passphrase`, readable by you alone. `mm key create` says so when it happens. |
 | CI | None. `MM_SSH_KEY` comes from the CI system's secret store and is not a key `mm` manages. |
 
 Set `MM_KEY_VAULT=keychain` to make a missing keychain an error instead of
@@ -210,6 +213,9 @@ mm team sync
 mm key rotate --finish                 # then: --finish --plan PLAN_HASH --yes
 ```
 
+`mm key rotate` keeps the key's type; to move to a newer one, use
+[`mm key upgrade`](#upgrade-your-keys), which runs these same steps.
+
 1. `mm key rotate` makes the new key (`id_ed25519.next` beside the current
    one) under a passphrase of its own in the vault. Nothing else changes: from
    now on every connection offers the new key first and the current one
@@ -254,6 +260,84 @@ error[MM_UNREACHABLE]: target 'staging' (203.0.113.10:22) refused this device's 
 `mm key remove` (or `mm key remove --agent`) deletes the key and its
 passphrase from this device, again as a reviewed step. Remove its public key
 from the users file too.
+
+### Key types, versions and age
+
+`mm key create` makes a key of the newest type this device's OpenSSH makes:
+
+| Type | File | Needs |
+| --- | --- | --- |
+| `ssh-mldsa44-ed25519`, a post-quantum hybrid: a signature holds only when both its ML-DSA-44 and its Ed25519 half verify | `id_mldsa44_ed25519`, `agent_mldsa44_ed25519` | OpenSSH 10.6 or newer on this device and on every host, and `mmd` 0.2.0 or newer on every host |
+| `ssh-ed25519` | `id_ed25519`, `agent_ed25519` | any supported OpenSSH and `mmd` |
+
+To pick the type yourself, pass `--algorithm ssh-ed25519` or
+`--algorithm ssh-mldsa44-ed25519`. On a device with an older OpenSSH, asking
+for the hybrid type fails and names the version it needs. A security key
+stays `sk-ssh-ed25519@openssh.com`: there is no post-quantum security key
+type yet.
+
+Each key records its generation (1 for the first key, one more for each
+rotation) and when mm made it, in `<key>.version` beside it. A key made by an
+earlier mm counts as generation 1, and its age counts from when its file was
+last written. `mm key status` shows every key:
+
+```text
+this device's mm key (SHA256:…)
+  type:       ssh-ed25519, generation 1
+  age:        412 days
+  protection: passphrase in the system keychain
+  this device's mm key is 412 days old, past the 365 days after which mm asks for a new key; hosts refuse it after 730 days by default. Run `mm key upgrade`
+New keys here are ssh-mldsa44-ed25519. mm asks for a new key after 365 days; hosts refuse keys after 730 days unless their policy says otherwise.
+```
+
+`mm doctor` reports the same: `MM_KEY_AGING` past 365 days, `MM_KEY_EXPIRED`
+past 730, and `MM_KEY_OLDER_TYPE` for an `ssh-ed25519` key on a device that
+makes `ssh-mldsa44-ed25519` keys. `--output json` and the MCP read `keys`
+give the same report.
+
+A host counts a key's age from when its `mmd` first saw the key in a users
+file, and refuses it `refuse-after-days` later (730 by default; see
+[the host's key policy](./remote-daemon.md#adjust-the-host-policy)). Keys a
+host already had when it was upgraded count from that upgrade's first team
+sync or deployment. Break-glass keys never age out.
+
+### Upgrade your keys
+
+`mm key upgrade`, run in a project, brings your device and agent keys to the
+newest type that this device and every host of the project take, and gives a
+key past its age a new one. It goes through the same staged rotation as
+`mm key rotate`, so the device always keeps a key that works, and you can run
+it again at any point:
+
+```sh
+mm key upgrade                         # the review
+mm key upgrade --plan PLAN_HASH --yes  # makes the new keys beside the current ones
+mm team join                           # and: mm team join --agent
+git commit -am "upgrade my keys" && git push
+mm team sync
+mm key upgrade                         # checks every host signs you in with the new key
+mm key upgrade --plan PLAN_HASH --yes  # drops the old keys
+```
+
+The review lists each key with its type, generation and what happens to it,
+then each host with its `mmd` and OpenSSH. A host that cannot take the new
+type yet holds every key back on `ssh-ed25519`, and the review names it and
+the command that upgrades it:
+
+```text
+- this device's mm key (SHA256:…, ssh-ed25519, generation 1): stays ssh-ed25519 until everything listed under held back takes ssh-mldsa44-ed25519
+  host app-1 (production): mmd 0.1.4, OpenSSH unknown
+Held back from ssh-mldsa44-ed25519: node 'app-1' of environment 'production' runs mmd 0.1.4, which refuses ssh-mldsa44-ed25519 keys in the users file; it needs mmd 0.2.0 or newer. Upgrade it with `mm --environment production target setup plan --upgrade`
+Nothing to apply now.
+```
+
+The second run finishes a rotation only when the users file lists the new
+key, and for the device key only when every host of the project answered
+and saw this device sign in with the new key. Until then it says what is
+left and changes nothing. Run it in each project your key reaches before you
+finish: finishing drops the old key everywhere. Outside a project, `mm key
+upgrade` never moves a key to the new type, because it cannot see any host;
+it still replaces a key past its age.
 
 ### When the passphrase is gone
 
