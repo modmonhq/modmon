@@ -81,6 +81,34 @@ impl tui::ServiceOperations for ServiceOperations {
         Ok(output::stage_summary(&report))
     }
 
+    async fn schedules(&self) -> Result<Vec<crate::domain::scheduler::ScheduleRecord>, MmError> {
+        self.reads
+            .job_gateway()?
+            .schedules(&approval("tui", false))
+            .await
+    }
+
+    async fn set_schedule(&self, name: &str, enabled: bool) -> Result<String, MmError> {
+        let changed = self
+            .reads
+            .job_gateway()?
+            .set_schedule_enabled(name, enabled, &approval("tui", false))
+            .await?;
+        let nodes = changed
+            .iter()
+            .filter_map(|schedule| schedule.node.as_deref())
+            .collect::<Vec<_>>();
+        let on = if nodes.is_empty() {
+            String::new()
+        } else {
+            format!(" on {}", nodes.join(", "))
+        };
+        Ok(format!(
+            "Schedule '{name}' {}{on}.",
+            if enabled { "resumed" } else { "paused" }
+        ))
+    }
+
     async fn restart(&self, target: &tui::ServiceTarget) -> Result<String, MmError> {
         let outcome = self
             .gateway()?

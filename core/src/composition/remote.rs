@@ -732,6 +732,21 @@ impl crate::app::ports::RemoteUseCases for DaemonUseCaseAdapter {
         self.job_runs_here(context, request).await
     }
 
+    async fn schedules(
+        &self,
+        context: &crate::app::ports::RemoteRequestContext,
+    ) -> Result<Vec<crate::domain::scheduler::ScheduleRecord>, MmError> {
+        self.schedules_here(context)
+    }
+
+    async fn set_schedule(
+        &self,
+        context: &crate::app::ports::RemoteRequestContext,
+        toggle: crate::domain::scheduler::ScheduleToggle,
+    ) -> Result<crate::domain::scheduler::ScheduleRecord, MmError> {
+        self.set_schedule_here(context, &toggle)
+    }
+
     async fn cancel_job_runs(
         &self,
         context: &crate::app::ports::RemoteRequestContext,

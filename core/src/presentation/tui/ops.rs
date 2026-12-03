@@ -1,4 +1,5 @@
-//! Service actions the TUI runs off the input loop: logs, commands, and restarts.
+//! Service actions the TUI runs off the input loop: logs, commands,
+//! restarts, and a remote environment's schedules.
 
 use std::sync::{Arc, Mutex};
 
@@ -11,6 +12,7 @@ use crate::domain::error::MmError;
 use crate::domain::observability::{
     ExecEvent, ExecOutputSource, LogRecord, LogSource, ServiceRenewal,
 };
+use crate::domain::scheduler::ScheduleRecord;
 use crate::presentation::output::{LogLines, error_line};
 use crate::presentation::tui::model::{Model, Notice};
 use crate::presentation::tui::panel::{LogLine, Panel, StreamState};
@@ -60,6 +62,17 @@ pub trait ServiceOperations: Send + Sync {
             message: "this environment runs on this machine; nothing is staged here".to_owned(),
         })
     }
+    /// The schedules a remote environment's hosts keep.
+    async fn schedules(&self) -> Result<Vec<ScheduleRecord>, MmError> {
+        Ok(Vec::new())
+    }
+    /// Pauses or resumes a schedule on the hosts that keep it, as `mm job
+    /// schedule disable` and `enable` do, and returns a one-line summary.
+    async fn set_schedule(&self, name: &str, _enabled: bool) -> Result<String, MmError> {
+        Err(MmError::Environment {
+            message: format!("schedule '{name}' runs on this machine"),
+        })
+    }
 }
 
 /// Progress of a background action. `session` names the panel that asked for
@@ -90,6 +103,8 @@ pub enum OperationEvent {
     },
     Staged(Result<String, String>),
     HostValues(Box<crate::domain::staged::RemoteValues>),
+    ScheduleSet(Result<String, String>),
+    Schedules(Vec<ScheduleRecord>),
 }
 
 /// Spawns service actions; their events arrive on the receiver returned by `new`.
@@ -221,6 +236,33 @@ impl OperationRunner {
         });
     }
 
+    /// Reads the schedules a remote environment's hosts keep.
+    pub(super) fn read_schedules(&self) {
+        let operations = Arc::clone(&self.operations);
+        let sender = self.sender.clone();
+        tokio::spawn(async move {
+            if let Ok(schedules) = operations.schedules().await {
+                report(&sender, OperationEvent::Schedules(schedules));
+            }
+        });
+    }
+
+    /// Pauses or resumes a schedule, then reads the schedules again.
+    pub(super) fn set_schedule(&self, name: String, enabled: bool) {
+        let operations = Arc::clone(&self.operations);
+        let sender = self.sender.clone();
+        tokio::spawn(async move {
+            let result = operations
+                .set_schedule(&name, enabled)
+                .await
+                .map_err(|error| error_line(&error));
+            report(&sender, OperationEvent::ScheduleSet(result));
+            if let Ok(schedules) = operations.schedules().await {
+                report(&sender, OperationEvent::Schedules(schedules));
+            }
+        });
+    }
+
     pub(super) fn renew(&self, target: ServiceTarget, renewal: ServiceRenewal) {
         let operations = Arc::clone(&self.operations);
         let sender = self.sender.clone();
@@ -302,6 +344,13 @@ pub(super) fn apply_event(model: &mut Model, event: OperationEvent) {
         OperationEvent::Staged(result) => super::host_values::staged(model, result),
         OperationEvent::HostValues(values) => {
             model.remote_values = Some(*values);
+            model.clamp_selection();
+        }
+        OperationEvent::ScheduleSet(result) => {
+            model.scheduler_message = Some(result.unwrap_or_else(|error| error));
+        }
+        OperationEvent::Schedules(schedules) => {
+            model.schedules = schedules;
             model.clamp_selection();
         }
         OperationEvent::Restarted {

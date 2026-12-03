@@ -156,6 +156,8 @@ pub(super) fn schedule(name: &str, enabled: bool) -> ScheduleRecord {
         next_due_at_unix_ms: Some(1),
         definition_hash: "definition-hash".to_owned(),
         generation: 1,
+        by_hand: None,
+        node: None,
     }
 }
 

@@ -369,6 +369,8 @@ fn project_dashboard_projects_only_bounded_public_semantic_state()
         next_due_at_unix_ms: Some(1000),
         definition_hash: "private-definition-hash".to_owned(),
         generation: 1,
+        by_hand: None,
+        node: None,
     };
     let dashboard = project_dashboard(
         "dashboard-slug".to_owned(),

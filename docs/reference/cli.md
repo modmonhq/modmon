@@ -2587,10 +2587,10 @@ Usage: schedule <COMMAND>
 
 Commands:
   reconcile  Plan or apply transactional definition reconciliation
-  list       List schedules and their durable next due time
+  list       List schedules, their next due time, and who paused one by hand
   show       Show one schedule
-  enable     Enable one reconciled schedule
-  disable    Disable one reconciled schedule without deleting history
+  enable     Resume a schedule, on the hosts that keep it on a remote target
+  disable    Pause a schedule until it is enabled again or a deployment changes it
   run-now    Enqueue the schedule's job immediately, independent of enabled state
   next       Show the durable next due time for one schedule
   history    List bounded history for one schedule
@@ -2622,7 +2622,7 @@ Options:
 #### `mm job schedule list`
 
 ```text
-List schedules and their durable next due time
+List schedules, their next due time, and who paused one by hand
 
 Usage: list
 
@@ -2650,7 +2650,7 @@ Options:
 #### `mm job schedule enable`
 
 ```text
-Enable one reconciled schedule
+Resume a schedule, on the hosts that keep it on a remote target
 
 Usage: enable <NAME>
 
@@ -2666,7 +2666,7 @@ Options:
 #### `mm job schedule disable`
 
 ```text
-Disable one reconciled schedule without deleting history
+Pause a schedule until it is enabled again or a deployment changes it
 
 Usage: disable <NAME>
 

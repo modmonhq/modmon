@@ -177,6 +177,12 @@ pub struct ScheduleRecord {
     pub next_due_at_unix_ms: Option<i64>,
     pub definition_hash: String,
     pub generation: u64,
+    /// Who paused or resumed it by hand, while that holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_hand: Option<ScheduleOverride>,
+    /// The cluster node that keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -701,6 +707,11 @@ pub fn runtime_job_name(project_id: ProjectId, run_id: Uuid) -> String {
     format!("mm-job-{}-{}", &project[..8], &run[..20])
 }
 
+#[path = "scheduler/pause.rs"]
+mod pause;
+pub use pause::{
+    ScheduleOverride, ScheduleToggle, merge_node_schedules, schedule_not_kept, schedule_override,
+};
 #[path = "scheduler/requests.rs"]
 mod requests;
 pub use requests::{

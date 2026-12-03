@@ -668,8 +668,9 @@ impl McpUseCases for McpApplicationAdapter {
             }
             .in_own_words());
         }
-        // Running, retrying, and cancelling a declared job take the same
-        // path as `mm job`: on a remote environment, its host.
+        // Running, retrying, and cancelling a declared job, and pausing a
+        // schedule, take the same path as `mm job`: on a remote environment,
+        // its hosts.
         let jobs = || {
             super::job_gateway_as(
                 &selection,
@@ -699,7 +700,13 @@ impl McpUseCases for McpApplicationAdapter {
                 json_value(jobs()?.retry(run_id, false, &approval).await?)
             }
             McpJobAction::SetScheduleEnabled { name, enabled } => {
-                json_value(scheduler.set_schedule_enabled(&selection, &name, enabled, &approval)?)
+                let mut changed = jobs()?
+                    .set_schedule_enabled(&name, enabled, &approval)
+                    .await?;
+                if changed.len() == 1 {
+                    return json_value(changed.remove(0));
+                }
+                json_value(changed)
             }
         }
     }

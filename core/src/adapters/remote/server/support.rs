@@ -207,8 +207,10 @@ fn method_capability(method: &RemoteMethod) -> (Capability, Option<&str>) {
             Capability::new(A::Restart, R::Service),
             Some(request.selector.service.as_str()),
         ),
-        RemoteMethod::RunJob(_) => (Capability::new(A::JobRun, R::Job), None),
-        RemoteMethod::JobRuns(_) | RemoteMethod::HostValues => {
+        RemoteMethod::RunJob(_) | RemoteMethod::SetSchedule(_) => {
+            (Capability::new(A::JobRun, R::Job), None)
+        }
+        RemoteMethod::JobRuns(_) | RemoteMethod::Schedules | RemoteMethod::HostValues => {
             (Capability::new(A::Status, R::Project), None)
         }
         RemoteMethod::SecretRecipient
@@ -306,6 +308,8 @@ fn bind_principal(method: &mut RemoteMethod, principal: &str) {
         | RemoteMethod::Deliver(_)
         | RemoteMethod::RunJob(_)
         | RemoteMethod::JobRuns(_)
+        | RemoteMethod::Schedules
+        | RemoteMethod::SetSchedule(_)
         | RemoteMethod::Cancel { .. } => {}
     }
 }

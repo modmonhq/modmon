@@ -39,6 +39,18 @@ impl Reads {
         )
     }
 
+    /// The environment's jobs and schedules, as `mm job` reaches them.
+    pub(super) fn job_gateway(&self) -> Result<crate::app::JobGateway, MmError> {
+        let invocation = &self.invocation;
+        composition::job_gateway_as(
+            &invocation.selection,
+            invocation.home(),
+            invocation.runtime_kind,
+            &invocation.services,
+            composition::RemoteIdentity::User,
+        )
+    }
+
     /// The session's gateway, built on first use. One that cannot be built
     /// is tried again next time: the target may be registered meanwhile.
     pub(super) fn gateway(&self) -> Result<Arc<crate::app::ServiceGateway>, MmError> {

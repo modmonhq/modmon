@@ -259,6 +259,7 @@ async fn run_environment(
     let (operations, operation_events) = ops::OperationRunner::new(acting.operations);
     if model.remote().is_some() {
         operations.read_host_values();
+        operations.read_schedules();
     }
     let (environment_runner, environment_events) =
         environments::EnvironmentRunner::new(acting.directory);

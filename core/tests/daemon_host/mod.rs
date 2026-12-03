@@ -391,6 +391,28 @@ impl RemoteUseCases for UseCases {
         Ok(vec![job_run(context, "migrate")])
     }
 
+    async fn schedules(
+        &self,
+        context: &RemoteRequestContext,
+    ) -> Result<Vec<mm::domain::scheduler::ScheduleRecord>, MmError> {
+        Ok(vec![schedule(context, true, None)])
+    }
+
+    async fn set_schedule(
+        &self,
+        context: &RemoteRequestContext,
+        toggle: mm::domain::scheduler::ScheduleToggle,
+    ) -> Result<mm::domain::scheduler::ScheduleRecord, MmError> {
+        self.0.finished.fetch_add(1, Ordering::SeqCst);
+        if toggle.schedule != "nightly" {
+            return Err(MmError::Environment {
+                message: format!("schedule '{}' is not active", toggle.schedule),
+            });
+        }
+        let by = (!toggle.enabled).then_some(context.principal.as_str());
+        Ok(schedule(context, toggle.enabled, by))
+    }
+
     async fn rollback_rollout(
         &self,
         _context: &RemoteRequestContext,
@@ -524,6 +546,30 @@ pub fn job_run(context: &RemoteRequestContext, job: &str) -> JobRun {
         cancellation_requested: false,
         principal: context.principal.clone(),
         source: "authenticated-ssh-relay".to_owned(),
+        node: None,
+    }
+}
+
+/// Schedule `nightly` of job `migrate`, paused by `by` when it is.
+pub fn schedule(
+    context: &RemoteRequestContext,
+    enabled: bool,
+    by: Option<&str>,
+) -> mm::domain::scheduler::ScheduleRecord {
+    mm::domain::scheduler::ScheduleRecord {
+        name: "nightly".to_owned(),
+        project_id: context.scope.project_id,
+        environment: context.scope.environment.clone(),
+        job: "migrate".to_owned(),
+        enabled,
+        retired: false,
+        next_due_at_unix_ms: enabled.then_some(60_000),
+        definition_hash: "a".repeat(64),
+        generation: 1,
+        by_hand: by.map(|principal| mm::domain::scheduler::ScheduleOverride {
+            principal: principal.to_owned(),
+            at_unix_ms: 5,
+        }),
         node: None,
     }
 }

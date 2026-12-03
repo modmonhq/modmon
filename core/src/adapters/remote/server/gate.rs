@@ -196,6 +196,11 @@ fn operation_name(method: &RemoteMethod) -> String {
         RemoteMethod::Restart(request) => format!("restart of service '{}'", request.selector.service),
         RemoteMethod::Recreate(request) => format!("recreate of service '{}'", request.selector.service),
         RemoteMethod::RunJob(request) => format!("run of job '{}'", request.job),
+        RemoteMethod::SetSchedule(toggle) => format!(
+            "{} of schedule '{}'",
+            if toggle.enabled { "resume" } else { "pause" },
+            toggle.schedule
+        ),
         RemoteMethod::Cancel { .. } => "cancellation".to_owned(),
         RemoteMethod::StageValues(_) => "change of secrets and variables".to_owned(),
         RemoteMethod::StoreRestore(_) => "restore of the secret store".to_owned(),

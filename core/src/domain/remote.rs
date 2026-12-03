@@ -248,6 +248,11 @@ pub enum RemoteMethod {
     RunJob(JobRunRequest),
     /// The job runs this host recorded, newest first.
     JobRuns(JobRunsRequest),
+    /// The schedules this host keeps for the environment.
+    Schedules,
+    /// Pauses or resumes one schedule this host keeps, until it is toggled
+    /// again or a deployment changes its definition.
+    SetSchedule(crate::domain::scheduler::ScheduleToggle),
     /// Stops what runs for the environment on this host (`operation`, by
     /// its ID or the start of it, or whatever runs), ends its child
     /// processes, returns a deployment that changed the host to what it
@@ -630,6 +635,8 @@ pub enum RemoteResult {
     Restarted(Box<RestartOutcome>),
     JobRun(Box<JobRun>),
     JobRuns(Vec<JobRun>),
+    Schedules(Vec<crate::domain::scheduler::ScheduleRecord>),
+    Schedule(Box<crate::domain::scheduler::ScheduleRecord>),
     SecretRecipient(String),
     Staged(Box<crate::domain::staged::StageAnswer>),
     HostValues(Box<crate::domain::staged::NodeValues>),
