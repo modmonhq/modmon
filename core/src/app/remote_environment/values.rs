@@ -1,5 +1,6 @@
 //! Secrets and variables set on a remote environment's hosts: every node
-//! stages a change, or none does, and the next deployment makes it live.
+//! that takes a change stages it, or none does, and the next deployment
+//! makes it live.
 
 use std::collections::BTreeSet;
 
@@ -39,6 +40,10 @@ pub struct StageReport {
     pub environment: String,
     pub stage: uuid::Uuid,
     pub nodes: Vec<String>,
+    /// Nodes whose older `mmd` keeps only the variables its own services
+    /// read, and none of these.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
     pub changes: Vec<ValueChange>,
 }
 
@@ -98,7 +103,8 @@ impl RemoteEnvironment {
 
     /// Stages `edits` on every node of the environment, or on none: each
     /// node checks and keeps the change, then every node commits it. When a
-    /// node cannot, the nodes that took it put back what they had.
+    /// node cannot, the nodes that took it put back what they had. A node
+    /// that refuses variables none of its services read is left out.
     pub async fn stage_values(
         &self,
         edits: Vec<KeyEdit>,
@@ -150,16 +156,9 @@ impl RemoteEnvironment {
             self.stage_step(node, stage, step)
         }))
         .await;
-        if prepared.iter().any(Result::is_err) {
-            let took = nodes
-                .iter()
-                .zip(&prepared)
-                .filter(|(_, answer)| answer.is_ok())
-                .map(|(node, _)| *node)
-                .collect::<Vec<_>>();
-            let left = self.revert(&took, stage).await;
-            return Err(self.stage_failed(&nodes, prepared, &left));
-        }
+        let (nodes, skipped) = self
+            .nodes_that_took(nodes, prepared, &changes, stage)
+            .await?;
         let committed = join_all(
             nodes
                 .iter()
@@ -178,8 +177,78 @@ impl RemoteEnvironment {
                 .iter()
                 .map(|node| self.name_of(node).to_owned())
                 .collect(),
+            skipped,
             changes,
         })
+    }
+
+    /// The nodes that prepared `stage`, and the names of those that refused
+    /// it only because none of their services read its variables. Any other
+    /// refusal, or no node taking it, reverts the stage.
+    async fn nodes_that_took<'a>(
+        &'a self,
+        nodes: Vec<&'a RemoteNode>,
+        prepared: Vec<Result<(), MmError>>,
+        changes: &[ValueChange],
+        stage: uuid::Uuid,
+    ) -> Result<(Vec<&'a RemoteNode>, Vec<String>), MmError> {
+        if prepared.iter().all(Result::is_ok) {
+            return Ok((nodes, Vec::new()));
+        }
+        let unused = join_all(
+            nodes
+                .iter()
+                .zip(&prepared)
+                .map(|(node, answer)| async move {
+                    matches!(answer, Err(MmError::Environment { .. }))
+                        && self.reads_none(node, changes).await
+                }),
+        )
+        .await;
+        let took = nodes
+            .iter()
+            .zip(&prepared)
+            .filter(|(_, answer)| answer.is_ok())
+            .map(|(node, _)| *node)
+            .collect::<Vec<_>>();
+        let refused = prepared
+            .iter()
+            .zip(&unused)
+            .any(|(answer, unused)| answer.is_err() && !unused);
+        if took.is_empty() || refused {
+            let left = self.revert(&took, stage).await;
+            return Err(self.stage_failed(&nodes, prepared, &left));
+        }
+        let skipped = nodes
+            .iter()
+            .zip(&unused)
+            .filter(|(_, unused)| **unused)
+            .map(|(node, _)| self.name_of(node).to_owned())
+            .collect();
+        Ok((took, skipped))
+    }
+
+    /// Whether `changes` are all variables and `node` answers that none of
+    /// its services read any of them.
+    async fn reads_none(&self, node: &RemoteNode, changes: &[ValueChange]) -> bool {
+        if changes
+            .iter()
+            .any(|change| change.kind != ValueKind::Variable)
+        {
+            return false;
+        }
+        let Ok(transport) = node.connect() else {
+            return false;
+        };
+        transport
+            .host_values(node.scope.clone())
+            .await
+            .is_ok_and(|held| {
+                !held.values.iter().any(|value| {
+                    value.kind == ValueKind::Variable
+                        && changes.iter().any(|change| change.key == value.key)
+                })
+            })
     }
 
     /// Per node, the stage's values sealed to its store: `None` per node
