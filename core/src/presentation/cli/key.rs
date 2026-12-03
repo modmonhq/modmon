@@ -2,7 +2,9 @@
 //! passphrases it keeps in a vault, and is the only program that uses them.
 
 use super::*;
-use crate::domain::key::{KeyChangePlan, ManagedKey, ManagedKeyKind};
+use crate::domain::key::{
+    KeyAlgorithm, KeyChangePlan, KeyStatusReport, KeyUpgradePlan, ManagedKey, ManagedKeyKind,
+};
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum KeyCommand {
@@ -16,6 +18,24 @@ pub enum KeyCommand {
         /// your AI agent, limited on the host by the `agents:` block.
         #[arg(long)]
         agent: bool,
+        /// The key type: ssh-mldsa44-ed25519 (needs OpenSSH 10.6 here and on
+        /// the hosts) or ssh-ed25519. Default: the newest this device makes.
+        #[arg(long, value_name = "TYPE", conflicts_with = "security_key")]
+        algorithm: Option<KeyAlgorithm>,
+    },
+    /// Show each key's type, generation and age, and whether it is due for
+    /// a new key or a newer type.
+    Status,
+    /// Bring this device's keys to the newest type every host of the
+    /// project takes, and replace keys past their age (reviewed). Run it
+    /// again after `mm team join` and `mm team sync`: it finishes the
+    /// rotation once every host signs the device in with the new key.
+    #[command(
+        after_help = "Examples:\n  mm key upgrade\n  mm key upgrade --plan HASH --yes\n  mm team join\n  mm team sync\n  mm key upgrade\n  mm key upgrade --plan HASH --yes"
+    )]
+    Upgrade {
+        #[command(flatten)]
+        review: KeyReview,
     },
     /// Print this device's public key and fingerprint for the users file,
     /// and how the key is protected.
@@ -83,18 +103,27 @@ const fn kind(agent: bool) -> ManagedKeyKind {
     }
 }
 
-pub(super) fn run(
+pub(super) async fn run(
     command: KeyCommand,
     invocation: &super::dispatch::Invocation,
 ) -> Result<u8, MmError> {
     let keys = composition::key_service(invocation.home())?;
     let format = invocation.format;
     match command {
+        KeyCommand::Upgrade { review } => return upgrade(invocation, review).await,
+        KeyCommand::Status => {
+            let report = keys.status()?;
+            if format == OutputFormat::Json {
+                return output::write_json(&report).map(|()| 0);
+            }
+            write_status(&report);
+        }
         KeyCommand::Create {
             agent,
             security_key,
+            algorithm,
         } => {
-            let created = keys.create(kind(agent), security_key)?;
+            let created = keys.create_as(kind(agent), security_key, algorithm)?;
             if format == OutputFormat::Json {
                 return output::write_json(&created).map(|()| 0);
             }
@@ -167,6 +196,11 @@ pub(super) fn run(
 fn write_key(key: &ManagedKey) {
     crate::outln!("{}", output::terminal_safe(&key.public_key));
     crate::outln!("  fingerprint: {}", output::terminal_safe(&key.fingerprint));
+    crate::outln!(
+        "  type:        {}, generation {}",
+        key.algorithm,
+        key.generation
+    );
     crate::outln!(
         "  private key: {}",
         output::terminal_safe(&key.path.display().to_string())
@@ -267,7 +301,8 @@ fn rotate(
     } else if rotated
         .key
         .path
-        .ends_with(format!("{}.next", kind.file_name()))
+        .extension()
+        .is_some_and(|extension| extension == "next")
     {
         crate::outln!(
             "The new key above waits beside the current one ({old}); mm offers both, so this device keeps its access. Run `mm team join{flag}` in each project: it puts the new key in your entry in place of the current one. Commit, run `mm team sync` (it still authenticates with the current key), then `mm key rotate{flag} --finish`. Wherever else you listed the current key, such as root's ~/.ssh/authorized_keys on hosts `mm target setup` logs in to, add the new key before you finish."
@@ -294,4 +329,122 @@ fn write_plan(plan: &KeyChangePlan, command: &str, format: OutputFormat) -> Resu
     }
     crate::outln!("Apply: {command} --plan {} --yes", plan.plan_hash);
     Ok(0)
+}
+
+fn write_status(report: &KeyStatusReport) {
+    if report.keys.is_empty() {
+        crate::outln!("This device has no mm key yet; run `mm key create`.");
+    }
+    for status in &report.keys {
+        let key = &status.key;
+        crate::outln!(
+            "{} ({})",
+            key.kind.description(),
+            output::terminal_safe(&key.fingerprint)
+        );
+        crate::outln!(
+            "  type:       {}, generation {}",
+            key.algorithm,
+            key.generation
+        );
+        if let Some(days) = status.age_days {
+            crate::outln!("  age:        {days} days");
+        }
+        crate::outln!(
+            "  protection: {}",
+            output::terminal_safe(&key.protection_summary())
+        );
+        if let Some(advice) = &status.advice {
+            crate::outln!("  {}", output::terminal_safe(advice));
+        }
+    }
+    crate::outln!(
+        "New keys here are {}. mm asks for a new key after {} days; hosts refuse keys after {} days unless their policy says otherwise.",
+        report.makes,
+        report.policy.warn_after_days,
+        report.policy.refuse_after_days
+    );
+    if let Some(why) = &report.newest_unavailable {
+        crate::outln!(
+            "Not {}: {}.",
+            KeyAlgorithm::NEWEST,
+            output::terminal_safe(why)
+        );
+    }
+}
+
+/// `mm key upgrade`: the review, or with a reviewed hash the apply.
+async fn upgrade(
+    invocation: &super::dispatch::Invocation,
+    review: KeyReview,
+) -> Result<u8, MmError> {
+    let service =
+        composition::key_upgrade_service(invocation.start.clone(), invocation.home.clone())?;
+    let format = invocation.format;
+    let Some(reviewed) = review.plan else {
+        let plan = service.plan().await?;
+        if format == OutputFormat::Json {
+            return output::write_json(&plan).map(|()| 0);
+        }
+        write_upgrade_plan(&plan);
+        return Ok(0);
+    };
+    let outcome = service.apply(&reviewed).await?;
+    if format == OutputFormat::Json {
+        return output::write_json(&outcome).map(|()| 0);
+    }
+    for changed in &outcome.keys {
+        write_key(&changed.key);
+        write_notes(&changed.notes);
+    }
+    if outcome.next.is_empty() {
+        crate::outln!("Done: the old keys and their passphrases are deleted.");
+    } else {
+        crate::outln!("The new keys wait beside the current ones; mm offers both. Next:");
+        for step in &outcome.next {
+            crate::outln!("  {}", output::terminal_safe(step));
+        }
+    }
+    Ok(0)
+}
+
+fn write_upgrade_plan(plan: &KeyUpgradePlan) {
+    for item in &plan.keys {
+        crate::outln!(
+            "- {} ({}, {}, generation {}): {}",
+            item.kind.description(),
+            output::terminal_safe(&item.fingerprint),
+            item.algorithm,
+            item.generation,
+            output::terminal_safe(&item.says)
+        );
+    }
+    if plan.keys.is_empty() {
+        crate::outln!("This device has no mm key yet; run `mm key create`.");
+    }
+    for host in &plan.hosts {
+        crate::outln!(
+            "  host {} ({}): mmd {}, OpenSSH {}",
+            output::terminal_safe(&host.node),
+            output::terminal_safe(&host.environment),
+            output::terminal_safe(host.mmd_version.as_deref().unwrap_or("unknown")),
+            output::terminal_safe(host.openssh.as_deref().unwrap_or("unknown"))
+        );
+    }
+    for reason in &plan.held_back {
+        crate::outln!(
+            "Held back from {}: {}",
+            plan.newest,
+            output::terminal_safe(reason)
+        );
+    }
+    if plan.change.steps.is_empty() {
+        crate::outln!("Nothing to apply now.");
+    } else {
+        crate::outln!(
+            "Apply: {} --plan {} --yes",
+            crate::app::UPGRADE_COMMAND,
+            plan.change.plan_hash
+        );
+    }
 }

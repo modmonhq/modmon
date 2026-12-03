@@ -273,6 +273,10 @@ pub struct HostPolicy {
     /// ones a deployment needs; `DEFAULT_KEEP_COMMITS` when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_commits: Option<u32>,
+    /// How long this host accepts a user's key, and which key types it
+    /// refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<HostKeyPolicy>,
 }
 
 impl HostPolicy {
@@ -302,6 +306,9 @@ impl HostPolicy {
             }
         }
         self.validate_runtimes()?;
+        if let Some(keys) = &self.keys {
+            keys.validate(&self.break_glass)?;
+        }
         if let Some(metrics) = &self.metrics {
             metrics.validate()?;
         }
@@ -395,6 +402,9 @@ pub struct ReconciledKey {
     pub fingerprint: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at_unix_ms: Option<i64>,
+    /// When this host first saw the key; a host's key age counts from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_seen_unix_ms: Option<i64>,
 }
 
 /// The users file of the commit last deployed or synced to one environment,
@@ -416,6 +426,32 @@ pub struct EnvironmentAccessRecord {
 }
 
 impl EnvironmentAccessRecord {
+    /// Dates each key from when the host first saw it: from `previous`,
+    /// the record it replaces, or `now` for a key new to the host. With
+    /// neither, the dates are cleared.
+    pub fn first_seen_since(&mut self, previous: Option<&Self>, now_unix_ms: Option<i64>) {
+        let seen = previous
+            .into_iter()
+            .flat_map(|record| record.users.values())
+            .flat_map(|user| {
+                user.keys
+                    .iter()
+                    .chain(user.agent.iter().flat_map(|agent| &agent.keys))
+            })
+            .filter_map(|key| Some((key.fingerprint.as_str(), key.first_seen_unix_ms?)))
+            .collect::<BTreeMap<_, _>>();
+        for user in self.users.values_mut() {
+            let agent = user
+                .agent
+                .iter_mut()
+                .flat_map(|agent| agent.keys.iter_mut());
+            for key in user.keys.iter_mut().chain(agent) {
+                key.first_seen_unix_ms =
+                    seen.get(key.fingerprint.as_str()).copied().or(now_unix_ms);
+            }
+        }
+    }
+
     /// What the holder of a key may do here within the host `ceiling`: a
     /// user's own access for one of their keys, and the narrower agent
     /// access for one of their agent keys.
@@ -547,7 +583,10 @@ pub fn effective_policy(
     blocks: &[EmergencyBlock],
     revision: u64,
 ) -> crate::domain::access::AccessPolicy {
-    let mut builder = PolicyBuilder::default();
+    let mut builder = PolicyBuilder {
+        key_policy: host.keys.clone().unwrap_or_default(),
+        ..PolicyBuilder::default()
+    };
     builder.break_glass(host);
     for record in records {
         builder.project_users(host, record, blocks);
@@ -566,6 +605,7 @@ pub fn effective_policy(
 struct PolicyBuilder {
     principals: Vec<crate::domain::access::Principal>,
     grants: Vec<crate::domain::access::Grant>,
+    key_policy: HostKeyPolicy,
 }
 
 impl PolicyBuilder {
@@ -685,6 +725,7 @@ impl PolicyBuilder {
         let id = PrincipalId(derived_id(&parts));
         let keys = keys
             .iter()
+            .filter(|key| !self.key_policy.refuses_key(&key.public_key))
             .map(|key| PrincipalKey {
                 fingerprint: key.fingerprint.clone(),
                 public_key: key.public_key.clone(),
@@ -693,7 +734,7 @@ impl PolicyBuilder {
                         && block.environment == record.environment
                         && block.fingerprint == key.fingerprint
                 }),
-                expires_at_unix_ms: key.expires_at_unix_ms,
+                expires_at_unix_ms: self.key_policy.expiry(key),
             })
             .collect::<Vec<_>>();
         if keys.is_empty() {
@@ -746,7 +787,7 @@ pub use enrollment::validate_environment_name;
 pub use enrollment::{
     ProjectEnrollment, duplicate_key_message, origin_uses_ssh, parse_break_glass, validate_origin,
 };
-pub use keys::{ALLOWED_KEY_TYPES, PublicKey, parse_public_key, valid_user_name};
+pub use keys::{ALLOWED_KEY_TYPES, HostKeyPolicy, PublicKey, parse_public_key, valid_user_name};
 pub use metrics::HostMetrics;
 
 #[cfg(test)]

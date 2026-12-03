@@ -43,6 +43,7 @@ fn host() -> HostPolicy {
         exposed_runtime: None,
         metrics: None,
         keep_commits: None,
+        keys: None,
     }
 }
 
@@ -61,6 +62,7 @@ fn record(environment: &str, access: EnvironmentAccess) -> Result<EnvironmentAcc
                     public_key: key.openssh(),
                     fingerprint: key.fingerprint,
                     expires_at_unix_ms: None,
+                    first_seen_unix_ms: None,
                 }],
                 access,
                 agent: None,
@@ -476,6 +478,7 @@ fn with_agent(
                 public_key: key.openssh(),
                 fingerprint: key.fingerprint,
                 expires_at_unix_ms: None,
+                first_seen_unix_ms: None,
             }],
             access: agent,
         });

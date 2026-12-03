@@ -308,6 +308,9 @@ pub enum McpReadKind {
     /// variable with `key` as `mm env explain KEY` does. Never a value of a
     /// sensitive variable.
     Env,
+    /// This device's keys as `mm key status` prints them: type,
+    /// generation, age, and what is due. Never a private key or passphrase.
+    Keys,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

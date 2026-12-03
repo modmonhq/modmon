@@ -660,6 +660,7 @@ fn host_access(state: &Path) -> TestResult {
                     public_key: HOST_KEY.to_owned(),
                     fingerprint: mm::domain::repo_target::ssh_fingerprint(HOST_KEY)?,
                     expires_at_unix_ms: None,
+                    first_seen_unix_ms: None,
                 }],
                 access: EnvironmentAccess::level(AccessLevel::Deploy),
                 agent: None,

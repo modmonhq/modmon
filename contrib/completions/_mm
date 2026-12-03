@@ -6466,6 +6466,7 @@ _arguments "${_arguments_options[@]}" : \
         case $line[1] in
             (create)
 _arguments "${_arguments_options[@]}" : \
+'(--security-key)--algorithm=[The key type\: ssh-mldsa44-ed25519 (needs OpenSSH 10.6 here and on the hosts) or ssh-ed25519. Default\: the newest this device makes]:TYPE:_default' \
 '--root=[Project root or a path inside the project]:PATH:_files' \
 '-e+[Environment to operate on (overrides MM_ENVIRONMENT and default-environment)]:NAME:_default' \
 '--environment=[Environment to operate on (overrides MM_ENVIRONMENT and default-environment)]:NAME:_default' \
@@ -6475,6 +6476,38 @@ _arguments "${_arguments_options[@]}" : \
 '--output=[Human text or machine-readable JSON. JSON errors stay JSON]:OUTPUT:(human json)' \
 '(--agent)--security-key[Use a FIDO2 security key (sk-ssh-ed25519); touch it when asked]' \
 '--agent[Create the key \`mm mcp serve\` uses instead\: a separate key for your AI agent, limited on the host by the \`agents\:\` block]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+&& ret=0
+;;
+(status)
+_arguments "${_arguments_options[@]}" : \
+'--root=[Project root or a path inside the project]:PATH:_files' \
+'-e+[Environment to operate on (overrides MM_ENVIRONMENT and default-environment)]:NAME:_default' \
+'--environment=[Environment to operate on (overrides MM_ENVIRONMENT and default-environment)]:NAME:_default' \
+'--runtime=[Ephemeral runtime adapter for this invocation only]:RUNTIME:(podman-compose docker-compose)' \
+'--target=[Ephemeral target name for this invocation only]:NAME:_default' \
+'--mm-home=[Directory containing mm'\''s local state and target catalog]:PATH:_files' \
+'--output=[Human text or machine-readable JSON. JSON errors stay JSON]:OUTPUT:(human json)' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+&& ret=0
+;;
+(upgrade)
+_arguments "${_arguments_options[@]}" : \
+'--plan=[Exact hash printed by an earlier review of the same change]:HASH:_default' \
+'--root=[Project root or a path inside the project]:PATH:_files' \
+'-e+[Environment to operate on (overrides MM_ENVIRONMENT and default-environment)]:NAME:_default' \
+'--environment=[Environment to operate on (overrides MM_ENVIRONMENT and default-environment)]:NAME:_default' \
+'--runtime=[Ephemeral runtime adapter for this invocation only]:RUNTIME:(podman-compose docker-compose)' \
+'--target=[Ephemeral target name for this invocation only]:NAME:_default' \
+'--mm-home=[Directory containing mm'\''s local state and target catalog]:PATH:_files' \
+'--output=[Human text or machine-readable JSON. JSON errors stay JSON]:OUTPUT:(human json)' \
+'--yes[Apply the exact reviewed plan]' \
 '-h[Print help]' \
 '--help[Print help]' \
 '-V[Print version]' \
@@ -6565,6 +6598,14 @@ _arguments "${_arguments_options[@]}" : \
         curcontext="${curcontext%:*:*}:mm-key-help-command-$line[1]:"
         case $line[1] in
             (create)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(upgrade)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -9368,6 +9409,14 @@ _arguments "${_arguments_options[@]}" : \
         curcontext="${curcontext%:*:*}:mm-help-key-command-$line[1]:"
         case $line[1] in
             (create)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(upgrade)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -13432,6 +13481,8 @@ _mm__subcmd__help__subcmd__job__subcmd__status_commands() {
 _mm__subcmd__help__subcmd__key_commands() {
     local commands; commands=(
 'create:Create this device'\''s SSH key under MM_HOME, encrypted under a passphrase mm keeps in the system keychain. mm never uses ~/.ssh' \
+'status:Show each key'\''s type, generation and age, and whether it is due for a new key or a newer type' \
+'upgrade:Bring this device'\''s keys to the newest type every host of the project takes, and replace keys past their age (reviewed). Run it again after \`mm team join\` and \`mm team sync\`\: it finishes the rotation once every host signs the device in with the new key' \
 'show:Print this device'\''s public key and fingerprint for the users file, and how the key is protected' \
 'protect:Encrypt this device'\''s plain keys in place (reviewed). Public keys stay the same, so no host access changes' \
 'rotate:Replace a key with a new one (reviewed), without losing access\: the new key is made beside the current one and mm offers both until you finish the rotation' \
@@ -13463,6 +13514,16 @@ _mm__subcmd__help__subcmd__key__subcmd__rotate_commands() {
 _mm__subcmd__help__subcmd__key__subcmd__show_commands() {
     local commands; commands=()
     _describe -t commands 'mm help key show commands' commands "$@"
+}
+(( $+functions[_mm__subcmd__help__subcmd__key__subcmd__status_commands] )) ||
+_mm__subcmd__help__subcmd__key__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'mm help key status commands' commands "$@"
+}
+(( $+functions[_mm__subcmd__help__subcmd__key__subcmd__upgrade_commands] )) ||
+_mm__subcmd__help__subcmd__key__subcmd__upgrade_commands() {
+    local commands; commands=()
+    _describe -t commands 'mm help key upgrade commands' commands "$@"
 }
 (( $+functions[_mm__subcmd__help__subcmd__mcp_commands] )) ||
 _mm__subcmd__help__subcmd__mcp_commands() {
@@ -14375,6 +14436,8 @@ _mm__subcmd__job__subcmd__status_commands() {
 _mm__subcmd__key_commands() {
     local commands; commands=(
 'create:Create this device'\''s SSH key under MM_HOME, encrypted under a passphrase mm keeps in the system keychain. mm never uses ~/.ssh' \
+'status:Show each key'\''s type, generation and age, and whether it is due for a new key or a newer type' \
+'upgrade:Bring this device'\''s keys to the newest type every host of the project takes, and replace keys past their age (reviewed). Run it again after \`mm team join\` and \`mm team sync\`\: it finishes the rotation once every host signs the device in with the new key' \
 'show:Print this device'\''s public key and fingerprint for the users file, and how the key is protected' \
 'protect:Encrypt this device'\''s plain keys in place (reviewed). Public keys stay the same, so no host access changes' \
 'rotate:Replace a key with a new one (reviewed), without losing access\: the new key is made beside the current one and mm offers both until you finish the rotation' \
@@ -14392,6 +14455,8 @@ _mm__subcmd__key__subcmd__create_commands() {
 _mm__subcmd__key__subcmd__help_commands() {
     local commands; commands=(
 'create:Create this device'\''s SSH key under MM_HOME, encrypted under a passphrase mm keeps in the system keychain. mm never uses ~/.ssh' \
+'status:Show each key'\''s type, generation and age, and whether it is due for a new key or a newer type' \
+'upgrade:Bring this device'\''s keys to the newest type every host of the project takes, and replace keys past their age (reviewed). Run it again after \`mm team join\` and \`mm team sync\`\: it finishes the rotation once every host signs the device in with the new key' \
 'show:Print this device'\''s public key and fingerprint for the users file, and how the key is protected' \
 'protect:Encrypt this device'\''s plain keys in place (reviewed). Public keys stay the same, so no host access changes' \
 'rotate:Replace a key with a new one (reviewed), without losing access\: the new key is made beside the current one and mm offers both until you finish the rotation' \
@@ -14430,6 +14495,16 @@ _mm__subcmd__key__subcmd__help__subcmd__show_commands() {
     local commands; commands=()
     _describe -t commands 'mm key help show commands' commands "$@"
 }
+(( $+functions[_mm__subcmd__key__subcmd__help__subcmd__status_commands] )) ||
+_mm__subcmd__key__subcmd__help__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'mm key help status commands' commands "$@"
+}
+(( $+functions[_mm__subcmd__key__subcmd__help__subcmd__upgrade_commands] )) ||
+_mm__subcmd__key__subcmd__help__subcmd__upgrade_commands() {
+    local commands; commands=()
+    _describe -t commands 'mm key help upgrade commands' commands "$@"
+}
 (( $+functions[_mm__subcmd__key__subcmd__protect_commands] )) ||
 _mm__subcmd__key__subcmd__protect_commands() {
     local commands; commands=()
@@ -14449,6 +14524,16 @@ _mm__subcmd__key__subcmd__rotate_commands() {
 _mm__subcmd__key__subcmd__show_commands() {
     local commands; commands=()
     _describe -t commands 'mm key show commands' commands "$@"
+}
+(( $+functions[_mm__subcmd__key__subcmd__status_commands] )) ||
+_mm__subcmd__key__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'mm key status commands' commands "$@"
+}
+(( $+functions[_mm__subcmd__key__subcmd__upgrade_commands] )) ||
+_mm__subcmd__key__subcmd__upgrade_commands() {
+    local commands; commands=()
+    _describe -t commands 'mm key upgrade commands' commands "$@"
 }
 (( $+functions[_mm__subcmd__mcp_commands] )) ||
 _mm__subcmd__mcp_commands() {

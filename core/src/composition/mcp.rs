@@ -316,6 +316,7 @@ impl McpUseCases for McpApplicationAdapter {
                 self.read_variables(context, kind, None).await
             }
             McpReadKind::Optional => self.read_optional(context),
+            McpReadKind::Keys => self.read_keys(),
             McpReadKind::SecretStore => self.read_secret_store(context, &selection).await,
             // The same read as `mm target storage status`, as the agent.
             McpReadKind::Storage => json_value(

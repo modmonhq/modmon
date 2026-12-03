@@ -527,6 +527,7 @@ impl RemoteDaemon {
             }),
             secret_store: self.use_cases.secret_store(scope).await,
             rollout_steps: crate::domain::rollout::NEWER_ROLLOUT_STEPS.map(str::to_owned).to_vec(),
+            openssh: host_openssh().await,
         };
         send_result(writer, context, RemoteResult::Node(Box::new(facts))).await
     }
@@ -561,4 +562,14 @@ fn check_seal_scope(seal: &ClusterPlanSeal, scope: &RemoteScope) -> Result<(), M
         });
     }
     Ok(())
+}
+
+/// `major.minor` of this host's OpenSSH, as `ssh -V` prints it.
+async fn host_openssh() -> Option<String> {
+    use crate::app::ports::ProcessRunner as _;
+    let command = crate::app::ports::CommandSpec::new("ssh").arg("-V").timeout(Duration::from_secs(2));
+    let output = crate::adapters::process::TokioProcessRunner.run(command).await.ok()?;
+    let said = format!("{}{}", output.stderr.as_str(), output.stdout.as_str());
+    let (major, minor) = crate::domain::key::openssh_version(&said)?;
+    Some(format!("{major}.{minor}"))
 }

@@ -14,9 +14,14 @@ use crate::app::ports::{
 use crate::domain::diagnostic::Diagnostic;
 use crate::domain::error::MmError;
 use crate::domain::key::{
-    KeyChange, KeyChangePlan, KeyChangeStep, KeyFindings, KeyPassphrase, KeyProtection,
-    KeyVaultKind, ManagedKey, ManagedKeyKind,
+    KeyAgePolicy, KeyAlgorithm, KeyChange, KeyChangePlan, KeyChangeStep, KeyFindings,
+    KeyPassphrase, KeyProtection, KeyStatus, KeyStatusReport, KeyVaultKind, KeyVersion, ManagedKey,
+    ManagedKeyKind,
 };
+
+mod rotation;
+mod upgrade;
+pub use upgrade::{KeyUpgradeOutcome, KeyUpgradeService, UPGRADE_COMMAND};
 
 /// Which vault takes the passphrase of a new or newly protected key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -78,10 +83,27 @@ impl KeyService {
         Self { dependencies }
     }
 
-    /// Where the private half of a key is.
+    /// Where the private half of the kind's key is: the file of the newest
+    /// type there is.
     #[must_use]
     pub fn path(&self, kind: ManagedKeyKind) -> PathBuf {
-        self.dependencies.directory.join(kind.file_name())
+        kind.current_path(&self.dependencies.directory, Path::is_file)
+    }
+
+    /// Where a key of `algorithm` goes, and the place its passphrase is
+    /// kept under, wherever the file is meanwhile.
+    fn home_path(&self, kind: ManagedKeyKind, algorithm: KeyAlgorithm) -> PathBuf {
+        self.dependencies.directory.join(kind.file_name(algorithm))
+    }
+
+    /// The type a new key made here gets: the newest one this device's
+    /// OpenSSH makes, and why it is not the newest mm knows.
+    #[must_use]
+    pub fn makes(&self) -> (KeyAlgorithm, Option<String>) {
+        match self.dependencies.files.cannot_make(KeyAlgorithm::NEWEST) {
+            None => (KeyAlgorithm::NEWEST, None),
+            Some(gap) => (KeyAlgorithm::FALLBACK, Some(gap)),
+        }
     }
 
     /// The key and how it is protected, or `None` when the device has none.
@@ -96,18 +118,24 @@ impl KeyService {
     }
 
     /// The key file at `file`, of `kind`. Its passphrase is kept under the
-    /// key's own place, by fingerprint, wherever the file is.
+    /// place of its type, by fingerprint, wherever the file is.
     fn key_at(&self, kind: ManagedKeyKind, file: PathBuf) -> Result<Option<ManagedKey>, MmError> {
         let Some(facts) = self.dependencies.files.inspect(&file)? else {
             return Ok(None);
         };
-        let protection = self.protection(kind, &self.path(kind), &facts)?;
+        let protection = self.protection(kind, &self.home_path(kind, facts.algorithm), &facts)?;
         Ok(Some(ManagedKey {
             kind,
             path: file,
             public_key: facts.public_key,
             fingerprint: facts.fingerprint,
             protection,
+            algorithm: facts.algorithm,
+            generation: facts.version.map_or(1, |version| version.generation),
+            created_unix_ms: facts
+                .version
+                .map(|version| version.created_unix_ms)
+                .or(facts.modified_unix_ms),
         }))
     }
 
@@ -231,68 +259,98 @@ impl KeyService {
         }
     }
 
-    /// Creates a key. It is encrypted from the first byte written, under a
-    /// passphrase that goes to the vault.
+    /// Creates a key of the newest type this device makes. It is encrypted
+    /// from the first byte written, under a passphrase that goes to the
+    /// vault.
     pub fn create(&self, kind: ManagedKeyKind, security_key: bool) -> Result<KeyOutcome, MmError> {
-        let path = self.path(kind);
-        if self.dependencies.files.inspect(&path)?.is_some() {
+        self.create_as(kind, security_key, None)
+    }
+
+    /// Creates a key of `algorithm`, or of the newest type this device
+    /// makes.
+    pub fn create_as(
+        &self,
+        kind: ManagedKeyKind,
+        security_key: bool,
+        algorithm: Option<KeyAlgorithm>,
+    ) -> Result<KeyOutcome, MmError> {
+        if let Some(existing) = self.key(kind)? {
             return Err(MmError::Environment {
                 message: format!(
                     "{} already exists; `mm key show{}` prints it, `mm key rotate{}` replaces it",
-                    path.display(),
+                    existing.path.display(),
                     kind.flag(),
                     kind.flag()
                 ),
             });
         }
-        let notes = self.generate(kind, &path, &path, security_key)?;
+        let algorithm = if security_key {
+            KeyAlgorithm::Ed25519Sk
+        } else {
+            algorithm.unwrap_or_else(|| self.makes().0)
+        };
+        let path = self.home_path(kind, algorithm);
+        let notes = self.generate(kind, &path, (algorithm, security_key), 1)?;
         self.dependencies.connections.close_all();
         self.outcome(kind, notes)
     }
 
-    /// Generates a key at `staged`, whose final place is `path`, and puts
-    /// its passphrase in the vault under the final place.
+    /// Generates a key of `algorithm` at `staged`, records its generation,
+    /// and puts its passphrase in the vault under the place of its type.
     fn generate(
         &self,
         kind: ManagedKeyKind,
         staged: &Path,
-        path: &Path,
-        security_key: bool,
+        (algorithm, security_key): (KeyAlgorithm, bool),
+        generation: u32,
     ) -> Result<Vec<String>, MmError> {
         let files = &self.dependencies.files;
         let comment = format!("{}:{}", kind.comment_prefix(), self.dependencies.owner);
-        if security_key {
-            files.generate(staged, &comment, NewKeyProtection::SecurityKey)?;
-            return Ok(Vec::new());
-        }
-        if let Some(reason) = files.cannot_protect() {
-            files.generate(staged, &comment, NewKeyProtection::None)?;
-            return Ok(vec![format!(
+        let made = if security_key {
+            files.generate_as(algorithm, staged, &comment, NewKeyProtection::SecurityKey)?;
+            Vec::new()
+        } else if let Some(reason) = files.cannot_protect() {
+            files.generate_as(algorithm, staged, &comment, NewKeyProtection::None)?;
+            vec![format!(
                 "This key is a plain private key, because mm cannot protect it here: {reason}. Anything running as you can use or copy it. After upgrading, run `mm key protect`"
-            )]);
-        }
-        let passphrase = files.new_passphrase()?;
-        files.generate(staged, &comment, NewKeyProtection::Passphrase(&passphrase))?;
-        let stored = self.facts(staged).and_then(|facts| {
-            self.store_new(
-                &KeyEntry {
-                    kind,
-                    path,
-                    fingerprint: &facts.fingerprint,
-                },
-                &passphrase,
-            )
-        });
-        match stored {
-            Ok((_, note)) => Ok(note.into_iter().collect()),
-            Err(error) => {
-                // A key nobody can open is worth nothing: take it away.
-                if let Err(cleanup) = files.delete(staged) {
-                    tracing::warn!(%cleanup, "could not remove a key whose passphrase was not stored");
+            )]
+        } else {
+            let passphrase = files.new_passphrase()?;
+            files.generate_as(
+                algorithm,
+                staged,
+                &comment,
+                NewKeyProtection::Passphrase(&passphrase),
+            )?;
+            let home = self.home_path(kind, algorithm);
+            let stored = self.facts(staged).and_then(|facts| {
+                self.store_new(
+                    &KeyEntry {
+                        kind,
+                        path: &home,
+                        fingerprint: &facts.fingerprint,
+                    },
+                    &passphrase,
+                )
+            });
+            match stored {
+                Ok((_, note)) => note.into_iter().collect(),
+                Err(error) => {
+                    if let Err(cleanup) = files.delete(staged) {
+                        tracing::warn!(%cleanup, "could not remove a key whose passphrase was not stored");
+                    }
+                    return Err(error);
                 }
-                Err(error)
             }
+        };
+        let version = KeyVersion {
+            generation,
+            created_unix_ms: now_unix_ms(),
+        };
+        if let Err(error) = files.record_version(staged, &version) {
+            tracing::warn!(%error, "could not record the version of a new key");
         }
+        Ok(made)
     }
 
     fn facts(&self, path: &Path) -> Result<KeyFileFacts, MmError> {
@@ -349,6 +407,7 @@ impl KeyService {
                 kind,
                 fingerprint: key.fingerprint,
                 change,
+                algorithm: None,
                 vault: Some(target),
                 keeps_access: true,
             });
@@ -370,7 +429,7 @@ impl KeyService {
         plan.check(reviewed, "mm key protect")
             .map_err(|message| MmError::Security { message })?;
         for step in &plan.steps {
-            let path = self.path(step.kind);
+            let path = self.existing(step.kind)?.path;
             let entry = KeyEntry {
                 kind: step.kind,
                 path: &path,
@@ -422,205 +481,6 @@ impl KeyService {
         Ok(())
     }
 
-    /// What `mm key rotate` would do. A key under a passphrase gets a new
-    /// key beside it, and both are offered until the rotation is finished,
-    /// so the device keeps its access while hosts learn the new key:
-    /// a sole admin can rotate. A security key is replaced at once.
-    pub fn rotate_plan(&self, kind: ManagedKeyKind) -> Result<KeyChangePlan, MmError> {
-        let key = self.existing(kind)?;
-        if let Some(next) = self.next_key(kind)? {
-            return Err(MmError::Environment {
-                message: format!(
-                    "a rotation of {} is in progress: the new key {} waits beside it. Finish it with `mm key rotate{} --finish` once every users file lists the new key and was synced",
-                    kind.description(),
-                    next.fingerprint,
-                    kind.flag()
-                ),
-            });
-        }
-        let security = key.protection == KeyProtection::SecurityKey;
-        // A key whose passphrase is lost cannot be offered any more: its
-        // replacement takes its place at once.
-        let at_once = security || matches!(key.protection, KeyProtection::PassphraseMissing { .. });
-        let protected = !security && self.dependencies.files.cannot_protect().is_none();
-        Ok(KeyChangePlan::new(vec![KeyChangeStep {
-            kind,
-            fingerprint: key.fingerprint,
-            change: if at_once {
-                KeyChange::Replace
-            } else {
-                KeyChange::Stage
-            },
-            vault: protected.then(|| self.target_vault()),
-            keeps_access: !at_once,
-        }]))
-    }
-
-    /// What `mm key rotate --finish` would do: the new key takes the
-    /// current one's place.
-    pub fn finish_plan(&self, kind: ManagedKeyKind) -> Result<KeyChangePlan, MmError> {
-        let next = self.next_key(kind)?.ok_or_else(|| MmError::Environment {
-            message: format!(
-                "no rotation of {} is in progress; `mm key rotate{}` starts one",
-                kind.description(),
-                kind.flag()
-            ),
-        })?;
-        Ok(KeyChangePlan::new(vec![KeyChangeStep {
-            kind,
-            fingerprint: next.fingerprint,
-            change: KeyChange::Finish,
-            vault: None,
-            keeps_access: false,
-        }]))
-    }
-
-    /// Finishes a rotation: the new key replaces the current one, whose
-    /// passphrase is forgotten. Connections made with the old key close.
-    pub fn finish(&self, kind: ManagedKeyKind, reviewed: &str) -> Result<KeyOutcome, MmError> {
-        let command = format!("mm key rotate{} --finish", kind.flag());
-        self.finish_plan(kind)?
-            .check(reviewed, &command)
-            .map_err(|message| MmError::Security { message })?;
-        let old = self.existing(kind)?;
-        let path = self.path(kind);
-        self.dependencies.connections.close_all();
-        self.dependencies
-            .files
-            .replace(&crate::domain::key::next_key_path(&path), &path)?;
-        self.forget(&KeyEntry {
-            kind,
-            path: &path,
-            fingerprint: &old.fingerprint,
-        });
-        let mut outcome = self.outcome(kind, Vec::new())?;
-        outcome.replaced = Some(old.fingerprint);
-        Ok(outcome)
-    }
-
-    /// Starts a rotation (a key under a passphrase), or replaces a security
-    /// key at once.
-    pub fn rotate(&self, kind: ManagedKeyKind, reviewed: &str) -> Result<KeyOutcome, MmError> {
-        let command = format!("mm key rotate{}", kind.flag());
-        let plan = self.rotate_plan(kind)?;
-        plan.check(reviewed, &command)
-            .map_err(|message| MmError::Security { message })?;
-        if plan
-            .steps
-            .iter()
-            .any(|step| step.change == KeyChange::Stage)
-        {
-            return self.stage(kind);
-        }
-        self.replace_at_once(kind)
-    }
-
-    /// Makes the new key beside the current one. Nothing else changes.
-    fn stage(&self, kind: ManagedKeyKind) -> Result<KeyOutcome, MmError> {
-        let old = self.existing(kind)?;
-        let path = self.path(kind);
-        let next = crate::domain::key::next_key_path(&path);
-        let notes = self.generate(kind, &next, &path, false)?;
-        // The next connection offers both keys.
-        self.dependencies.connections.close_all();
-        let key = self.next_key(kind)?.ok_or_else(|| MmError::State {
-            message: format!("{} is gone", next.display()),
-        })?;
-        Ok(KeyOutcome {
-            key,
-            notes,
-            replaced: Some(old.fingerprint),
-        })
-    }
-
-    /// Replaces a security key, or a key whose passphrase is lost, with a
-    /// new one at once.
-    fn replace_at_once(&self, kind: ManagedKeyKind) -> Result<KeyOutcome, MmError> {
-        let old = self.existing(kind)?;
-        let path = self.path(kind);
-        let staged = crate::domain::key::next_key_path(&path);
-        let files = &self.dependencies.files;
-        files.delete(&staged)?;
-        // The new key and its passphrase exist before the old ones go, so
-        // a failure on the way leaves the old key working.
-        let notes = self.generate(
-            kind,
-            &staged,
-            &path,
-            old.protection == KeyProtection::SecurityKey,
-        )?;
-        let new = self.facts(&staged)?;
-        // Nothing authenticated with the old key is used after this.
-        self.dependencies.connections.close_all();
-        if let Err(error) = files.replace(&staged, &path) {
-            self.forget(&KeyEntry {
-                kind,
-                path: &path,
-                fingerprint: &new.fingerprint,
-            });
-            if let Err(cleanup) = files.delete(&staged) {
-                tracing::warn!(%cleanup, "could not remove a new key that did not replace the old one");
-            }
-            return Err(error);
-        }
-        self.forget(&KeyEntry {
-            kind,
-            path: &path,
-            fingerprint: &old.fingerprint,
-        });
-        let mut outcome = self.outcome(kind, notes)?;
-        // `mm team join --agent` takes exactly this key out of the user's
-        // entry when it puts the new one in.
-        if kind == ManagedKeyKind::Agent
-            && let Err(error) = files.remember_replaced(&path, &old.public_key)
-        {
-            outcome.notes.push(format!(
-                "mm could not record the old public key ({error}), so `mm team join --agent` will add the new key beside it: remove the line of {} from your entry in the users file by hand",
-                old.fingerprint
-            ));
-        }
-        outcome.replaced = Some(old.fingerprint);
-        Ok(outcome)
-    }
-
-    /// The public keys of this device that rotations replaced since the
-    /// users file last took this device's key: the lines `mm team join`
-    /// may take out of the user's entry, and no others.
-    pub fn replaced(&self, kind: ManagedKeyKind) -> Result<Vec<String>, MmError> {
-        self.dependencies.files.replaced(&self.path(kind))
-    }
-
-    /// Forgets them, once the users file has the new key in their place.
-    pub fn forget_replaced(&self, kind: ManagedKeyKind) -> Result<(), MmError> {
-        self.dependencies.files.forget_replaced(&self.path(kind))
-    }
-
-    /// What `mm team join` puts in the user's entry, and the fingerprints
-    /// it takes out: while a rotation is in progress the new key goes in
-    /// and the current one comes out; the keys earlier rotations replaced
-    /// come out too. Never another device's key.
-    pub fn joining(&self, kind: ManagedKeyKind) -> Result<(ManagedKey, Vec<String>), MmError> {
-        let current = self.existing(kind)?;
-        let mut leaving = self
-            .replaced(kind)?
-            .iter()
-            .filter_map(
-                |line| match crate::domain::host_policy::parse_public_key(line) {
-                    Ok(key) => Some(key.fingerprint),
-                    // A line mm wrote that no longer parses names no key.
-                    Err(_) => None,
-                },
-            )
-            .collect::<Vec<_>>();
-        match self.next_key(kind)? {
-            Some(next) => {
-                leaving.push(current.fingerprint);
-                Ok((next, leaving))
-            }
-            None => Ok((current, leaving)),
-        }
-    }
-
     /// What `mm key remove` would do.
     pub fn remove_plan(&self, kind: ManagedKeyKind) -> Result<KeyChangePlan, MmError> {
         let key = self.existing(kind)?;
@@ -628,6 +488,7 @@ impl KeyService {
             kind,
             fingerprint: key.fingerprint,
             change: KeyChange::Remove,
+            algorithm: None,
             vault: None,
             keeps_access: false,
         }]))
@@ -644,7 +505,7 @@ impl KeyService {
         self.dependencies.files.delete(&key.path)?;
         self.forget(&KeyEntry {
             kind,
-            path: &key.path,
+            path: &self.home_path(kind, key.algorithm),
             fingerprint: &key.fingerprint,
         });
         Ok(key)
@@ -707,13 +568,49 @@ impl KeyService {
                         ),
                     )
                     .with_help(format!(
-                        "Run `mm team join{flag}` in each project, commit, and run `mm team sync`; then `mm key rotate{flag} --finish` drops the old key",
+                        "Run `mm team join{flag}` in each project, commit, and run `mm team sync`; then `mm key upgrade` checks that the hosts take the new key and drops the old one",
                         flag = kind.flag()
                     )),
                 );
             }
         }
+        found.extend(self.status()?.keys.iter().filter_map(KeyStatus::diagnostic));
         Ok(found)
+    }
+
+    /// What `mm key status` reports: each key's type, generation and age
+    /// against the default rotation policy, and what to do about it.
+    pub fn status(&self) -> Result<KeyStatusReport, MmError> {
+        let (makes, newest_unavailable) = self.makes();
+        let policy = KeyAgePolicy::DEFAULT;
+        let now = now_unix_ms();
+        let mut keys = Vec::new();
+        for kind in ManagedKeyKind::ALL {
+            if let Some(key) = self.key(kind)? {
+                keys.push(KeyStatus::new(
+                    key,
+                    self.next_key(kind)?,
+                    (makes, policy),
+                    now,
+                ));
+            }
+        }
+        Ok(KeyStatusReport {
+            makes,
+            newest_unavailable,
+            policy,
+            keys,
+        })
+    }
+
+    /// The vault a staged key's passphrase goes to; none where mm cannot
+    /// protect a key.
+    fn staged_vault(&self) -> Option<KeyVaultKind> {
+        self.dependencies
+            .files
+            .cannot_protect()
+            .is_none()
+            .then(|| self.target_vault())
     }
 
     /// The one way a passphrase leaves the vault: for authenticating with
@@ -747,12 +644,10 @@ impl KeyUnlock for KindUnlock {
         }
         let _phase = crate::app::timing::phase("key.unlock");
         let facts = self.service.facts(path)?;
-        // The passphrase of a rotation's new key is kept under the key's
-        // own place, by its fingerprint.
-        let own = self.service.path(kind);
+        let home = self.service.home_path(kind, facts.algorithm);
         let entry = KeyEntry {
             kind,
-            path: &own,
+            path: &home,
             fingerprint: &facts.fingerprint,
         };
         let vault = self.service.holding_vault(&entry)?;
@@ -778,4 +673,12 @@ impl KeyUnlock for KindUnlock {
             }),
         }
     }
+}
+
+fn now_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
 }

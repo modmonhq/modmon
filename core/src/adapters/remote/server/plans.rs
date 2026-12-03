@@ -683,19 +683,21 @@ fn reconcile_from_checkout(
             message: format!("environment '{environment_name}' is not configured at commit {commit}"),
         }
     })?;
-    let record = crate::domain::users::reconcile_users(
+    let now = now_unix_ms()?;
+    let mut record = crate::domain::users::reconcile_users(
         (&document.config.users, &document.config.agents),
         environment.deploy_from.clone(),
         project,
         environment_name,
         commit,
-        now_unix_ms()?,
+        now,
         principal,
     )
     .map_err(|message| MmError::ConfigParse {
         path: document.source("users").to_path_buf(),
         message,
     })?;
+    record.first_seen_since(current, Some(now));
     Ok((AccessChange::between(current, record), document))
 }
 

@@ -257,6 +257,7 @@ pub(super) fn sensitive_path(relative: &str, configured: &[String]) -> bool {
             || (component.starts_with(".env.") && *component != ".env.example")
             || *component == "id_rsa"
             || *component == "id_ed25519"
+            || *component == "id_mldsa44_ed25519"
             || component.ends_with(".pem")
             || component.ends_with(".key")
             || *component == "secrets"

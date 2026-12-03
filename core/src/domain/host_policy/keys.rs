@@ -1,5 +1,12 @@
 //! The OpenSSH public keys and user names a host policy and a users file
-//! name.
+//! name, and the host's limits on them.
+
+use std::collections::BTreeSet;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::domain::key::{KeyAgePolicy, KeyAlgorithm};
 
 /// An OpenSSH public key line, checked and fingerprinted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,8 +26,12 @@ impl PublicKey {
     }
 }
 
-/// Key types a user may register. ECDSA and RSA are rejected in v1.
-pub const ALLOWED_KEY_TYPES: [&str; 2] = ["ssh-ed25519", "sk-ssh-ed25519@openssh.com"];
+/// Key types a user may register. ECDSA and RSA are rejected.
+pub const ALLOWED_KEY_TYPES: [&str; 3] = [
+    crate::domain::key::KeyAlgorithm::MlDsa44Ed25519.ssh_name(),
+    crate::domain::key::KeyAlgorithm::Ed25519.ssh_name(),
+    crate::domain::key::KeyAlgorithm::Ed25519Sk.ssh_name(),
+];
 
 pub fn parse_public_key(line: &str) -> Result<PublicKey, String> {
     use base64::Engine;
@@ -33,7 +44,7 @@ pub fn parse_public_key(line: &str) -> Result<PublicKey, String> {
     if !ALLOWED_KEY_TYPES.contains(&algorithm) {
         return Err(format!(
             "key type '{algorithm}' is not allowed; use {}",
-            ALLOWED_KEY_TYPES.join(" or ")
+            ALLOWED_KEY_TYPES.join(", ")
         ));
     }
     let bytes = base64::engine::general_purpose::STANDARD
@@ -47,6 +58,12 @@ pub fn parse_public_key(line: &str) -> Result<PublicKey, String> {
         .ok_or_else(|| "public key blob is truncated".to_owned())?;
     if declared != algorithm.as_bytes() {
         return Err("public key blob does not match its key type".to_owned());
+    }
+    if let Some(length) = crate::domain::key::KeyAlgorithm::from_ssh_name(algorithm)
+        .and_then(crate::domain::key::KeyAlgorithm::composite_key_length)
+        && bytes.len() != 4 + declared.len() + 4 + length
+    {
+        return Err(format!("public key blob is not a {algorithm} key"));
     }
     if comment.chars().any(char::is_control) {
         return Err("public key comment contains control characters".to_owned());
@@ -70,4 +87,89 @@ pub fn valid_user_name(name: &str) -> bool {
     bytes.next().is_some_and(|first| first.is_ascii_lowercase())
         && name.len() <= 63
         && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+/// `keys:` in the host policy: how long this host accepts a user's key, and
+/// which key types it refuses. Break-glass keys never age out.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub struct HostKeyPolicy {
+    /// Days this host accepts a user's key, counted from when it first
+    /// saw the key; 730 when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refuse_after_days: Option<u32>,
+    /// Key types this host refuses, such as `ssh-ed25519` once every device
+    /// moved to `ssh-mldsa44-ed25519`.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub refuse_algorithms: BTreeSet<String>,
+}
+
+impl HostKeyPolicy {
+    /// The ages that apply, with the defaults filled in.
+    #[must_use]
+    pub fn ages(&self) -> KeyAgePolicy {
+        KeyAgePolicy {
+            refuse_after_days: self
+                .refuse_after_days
+                .unwrap_or(KeyAgePolicy::DEFAULT.refuse_after_days),
+            ..KeyAgePolicy::DEFAULT
+        }
+    }
+
+    #[must_use]
+    pub fn refuses(&self, algorithm: &str) -> bool {
+        self.refuse_algorithms.contains(algorithm)
+    }
+
+    /// Whether the host refuses the key of a `<type> <base64>` line.
+    #[must_use]
+    pub fn refuses_key(&self, public_key: &str) -> bool {
+        self.refuses(public_key.split_whitespace().next().unwrap_or_default())
+    }
+
+    /// When the host stops accepting a user's key: its own expiry, or
+    /// `refuse-after-days` after the host first saw it, whichever is first.
+    #[must_use]
+    pub fn expiry(&self, key: &super::ReconciledKey) -> Option<i64> {
+        let aged = key
+            .first_seen_unix_ms
+            .map(|since| self.ages().refused_from(since));
+        match (key.expires_at_unix_ms, aged) {
+            (Some(expires), Some(aged)) => Some(expires.min(aged)),
+            (expires, aged) => expires.or(aged),
+        }
+    }
+
+    /// Refuses a policy that names an unknown type, refuses every type, or
+    /// refuses the type of a break-glass key: the host must stay
+    /// recoverable.
+    pub fn validate(&self, break_glass: &[super::BreakGlassKey]) -> Result<(), String> {
+        if self.refuse_after_days == Some(0) {
+            return Err("keys.refuse-after-days must be at least 1".to_owned());
+        }
+        for algorithm in &self.refuse_algorithms {
+            if KeyAlgorithm::from_ssh_name(algorithm).is_none() {
+                return Err(format!(
+                    "keys.refuse-algorithms lists '{algorithm}', which is not a key type; use {}",
+                    ALLOWED_KEY_TYPES.join(", ")
+                ));
+            }
+        }
+        if ALLOWED_KEY_TYPES
+            .iter()
+            .all(|algorithm| self.refuses(algorithm))
+        {
+            return Err("keys.refuse-algorithms refuses every key type".to_owned());
+        }
+        for entry in break_glass {
+            let algorithm = entry.key.split_whitespace().next().unwrap_or_default();
+            if self.refuses(algorithm) {
+                return Err(format!(
+                    "break-glass key '{}' is {algorithm}, which keys.refuse-algorithms refuses; replace it with a key of a type this host takes, so the host can always be recovered",
+                    entry.name
+                ));
+            }
+        }
+        Ok(())
+    }
 }

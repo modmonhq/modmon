@@ -186,7 +186,7 @@ async fn route(
             deploy::run(command, yes, (nodes, Some(release)), invocation).await
         }
         Some(Command::Target { command }) => target::run(command, invocation).await,
-        Some(Command::Key { command }) => super::key::run(command, invocation),
+        Some(Command::Key { command }) => super::key::run(command, invocation).await,
         Some(Command::Agent { command }) => super::agent::run(command, invocation),
         Some(Command::Workspace { command }) => super::workspace::run(command, invocation),
         Some(Command::Forward(args)) => super::forward::run(args, invocation).await,

@@ -10,7 +10,9 @@ use zeroize::Zeroizing;
 use super::askpass::Askpass;
 use crate::app::ports::{KeyFileFacts, KeyFiles, NewKeyProtection};
 use crate::domain::error::MmError;
-use crate::domain::key::{KeyPassphrase, PrivateKeyHeader, openssh_version};
+use crate::domain::key::{
+    KeyAlgorithm, KeyPassphrase, KeyVersion, PrivateKeyHeader, openssh_version,
+};
 
 /// The rounds of the key-derivation function that turns the passphrase
 /// into the key's cipher key. Rounds make a guessable passphrase costly to
@@ -25,16 +27,43 @@ const ASKPASS_SINCE: (u32, u32) = (8, 4);
 pub struct OpenSshKeyFiles {
     /// Where the passphrase helper keeps its pipes: `MM_HOME/run`.
     run_directory: PathBuf,
-    cannot_protect: OnceLock<Option<String>>,
+    keygen_program: PathBuf,
+    ssh_program: PathBuf,
+    version: OnceLock<Option<(u32, u32)>>,
 }
 
 impl OpenSshKeyFiles {
     #[must_use]
     pub fn new(run_directory: PathBuf) -> Self {
+        Self::with_programs(run_directory, "ssh-keygen".into(), "ssh".into())
+    }
+
+    /// With `ssh-keygen` and `ssh` at the given paths.
+    #[must_use]
+    pub fn with_programs(run_directory: PathBuf, keygen: PathBuf, ssh: PathBuf) -> Self {
         Self {
             run_directory,
-            cannot_protect: OnceLock::new(),
+            keygen_program: keygen,
+            ssh_program: ssh,
+            version: OnceLock::new(),
         }
+    }
+
+    /// `(major, minor)` of the OpenSSH installed here, as `ssh -V` says.
+    fn openssh(&self) -> Option<(u32, u32)> {
+        *self.version.get_or_init(|| {
+            let output = Command::new(&self.ssh_program)
+                .arg("-V")
+                .stdin(Stdio::null())
+                .output();
+            match output {
+                Ok(output) => openssh_version(&String::from_utf8_lossy(&output.stderr)),
+                Err(error) => {
+                    tracing::debug!(%error, "could not ask ssh for its version");
+                    None
+                }
+            }
+        })
     }
 
     fn keygen(
@@ -43,7 +72,7 @@ impl OpenSshKeyFiles {
         askpass: Option<&Askpass>,
         stdin: Stdio,
     ) -> Result<(), MmError> {
-        let mut command = Command::new("ssh-keygen");
+        let mut command = Command::new(&self.keygen_program);
         command.env("LC_ALL", "C");
         configure(&mut command);
         if let Some(askpass) = askpass {
@@ -76,6 +105,22 @@ fn public_path(path: &Path) -> PathBuf {
         .unwrap_or_default();
     name.push(".pub");
     path.with_file_name(name)
+}
+
+/// `path.version`: the generation of the key at `path` and when mm made it.
+fn version_path(path: &Path) -> PathBuf {
+    let mut name = path
+        .file_name()
+        .map(std::ffi::OsStr::to_os_string)
+        .unwrap_or_default();
+    name.push(".version");
+    path.with_file_name(name)
+}
+
+fn modified_unix_ms(path: &Path) -> Option<i64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let elapsed = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(elapsed.as_millis()).ok()
 }
 
 /// `path.previous.pub`: the public keys the key at `path` replaced, one
@@ -133,37 +178,54 @@ impl KeyFiles for OpenSshKeyFiles {
             .unwrap_or_else(|| derived.clone());
         let parsed = crate::domain::host_policy::parse_public_key(&public_key)
             .map_err(|message| MmError::Security { message })?;
+        let algorithm =
+            KeyAlgorithm::from_ssh_name(&parsed.algorithm).ok_or_else(|| MmError::Security {
+                message: format!("{} is not a key type mm manages", path.display()),
+            })?;
+        let version = read(&version_path(path))?.and_then(|text| {
+            serde_json::from_str::<KeyVersion>(&text)
+                .inspect_err(|error| {
+                    tracing::warn!(%error, path = %path.display(), "ignoring a key version record mm cannot read");
+                })
+                .ok()
+        });
         Ok(Some(KeyFileFacts {
             public_key,
             fingerprint: parsed.fingerprint,
             encrypted: header.encrypted,
             security_key: header.is_security_key(),
+            algorithm,
+            version,
+            modified_unix_ms: modified_unix_ms(path),
         }))
     }
 
     fn cannot_protect(&self) -> Option<String> {
-        self.cannot_protect
-            .get_or_init(|| {
-                let output = Command::new("ssh")
-                    .arg("-V")
-                    .stdin(Stdio::null())
-                    .output();
-                let said = match output {
-                    Ok(output) => String::from_utf8_lossy(&output.stderr).into_owned(),
-                    Err(error) => {
-                        tracing::debug!(%error, "could not ask ssh for its version");
-                        return None;
-                    }
-                };
-                match openssh_version(&said) {
-                    Some(version) if version < ASKPASS_SINCE => Some(format!(
-                        "OpenSSH {}.{} is installed, and using an encrypted key with nobody present needs {}.{} or newer",
-                        version.0, version.1, ASKPASS_SINCE.0, ASKPASS_SINCE.1
-                    )),
-                    _ => None,
-                }
-            })
-            .clone()
+        match self.openssh() {
+            Some(version) if version < ASKPASS_SINCE => Some(format!(
+                "OpenSSH {}.{} is installed, and using an encrypted key with nobody present needs {}.{} or newer",
+                version.0, version.1, ASKPASS_SINCE.0, ASKPASS_SINCE.1
+            )),
+            _ => None,
+        }
+    }
+
+    fn cannot_make(&self, algorithm: KeyAlgorithm) -> Option<String> {
+        if !algorithm.needs_version_check() {
+            return None;
+        }
+        algorithm.openssh_gap("this device", self.openssh())
+    }
+
+    fn record_version(&self, path: &Path, version: &KeyVersion) -> Result<(), MmError> {
+        let file = version_path(path);
+        let text = serde_json::to_string(version).map_err(|error| MmError::State {
+            message: format!("recording the version of {}: {error}", path.display()),
+        })?;
+        std::fs::write(&file, text + "\n").map_err(|source| MmError::Io {
+            context: format!("writing {}", file.display()),
+            source,
+        })
     }
 
     fn new_passphrase(&self) -> Result<KeyPassphrase, MmError> {
@@ -174,12 +236,21 @@ impl KeyFiles for OpenSshKeyFiles {
         Ok(KeyPassphrase::from_random(&bytes))
     }
 
-    fn generate(
+    fn generate_as(
         &self,
+        algorithm: KeyAlgorithm,
         path: &Path,
         comment: &str,
         protection: NewKeyProtection<'_>,
     ) -> Result<(), MmError> {
+        if let Some(gap) = self.cannot_make(algorithm) {
+            return Err(MmError::Environment {
+                message: format!(
+                    "mm cannot make a {algorithm} key here: {gap}. Upgrade OpenSSH, or make a {} key",
+                    KeyAlgorithm::FALLBACK
+                ),
+            });
+        }
         if path.exists() || public_path(path).exists() {
             return Err(MmError::Environment {
                 message: format!("{} already exists", path.display()),
@@ -209,9 +280,9 @@ impl KeyFiles for OpenSshKeyFiles {
             |command| {
                 command.args(["-q", "-t"]);
                 command.arg(if security_key {
-                    "ed25519-sk"
+                    KeyAlgorithm::Ed25519Sk.keygen_type()
                 } else {
-                    "ed25519"
+                    algorithm.keygen_type()
                 });
                 if askpass.is_some() {
                     // With no -N, ssh-keygen asks for the passphrase, and
@@ -258,11 +329,28 @@ impl KeyFiles for OpenSshKeyFiles {
                 source,
             })?;
         }
-        Ok(())
+        let (from, to) = (version_path(staged), version_path(path));
+        match std::fs::rename(&from, &to) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match std::fs::remove_file(&to) {
+                    Ok(()) => Ok(()),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(source) => Err(MmError::Io {
+                        context: format!("deleting {}", to.display()),
+                        source,
+                    }),
+                }
+            }
+            Err(source) => Err(MmError::Io {
+                context: format!("moving {} to {}", from.display(), to.display()),
+                source,
+            }),
+        }
     }
 
     fn delete(&self, path: &Path) -> Result<(), MmError> {
-        for file in [path.to_path_buf(), public_path(path)] {
+        for file in [path.to_path_buf(), public_path(path), version_path(path)] {
             match std::fs::remove_file(&file) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

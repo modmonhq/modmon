@@ -265,6 +265,7 @@ pub fn reconcile_users(
                 public_key: parsed.openssh(),
                 fingerprint: parsed.fingerprint,
                 expires_at_unix_ms,
+                first_seen_unix_ms: None,
             };
             if key.is_agent() {
                 agent_keys.push(reconciled_key);
@@ -422,6 +423,7 @@ impl AccessChange {
     pub fn canonical_hash(&self) -> Result<String, String> {
         let mut record = self.record.clone();
         record.reconciled_at_unix_ms = 0;
+        record.first_seen_since(None, None);
         let bytes = serde_json::to_vec(&(
             "mm-access-change-v1",
             &self.environment,

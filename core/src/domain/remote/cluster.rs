@@ -544,6 +544,9 @@ pub struct NodeFacts {
     /// (`domain::rollout::NEWER_ROLLOUT_STEPS`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rollout_steps: Vec<String>,
+    /// `major.minor` of the node's OpenSSH, from `ssh -V`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openssh: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
