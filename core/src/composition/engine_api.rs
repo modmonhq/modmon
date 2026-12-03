@@ -44,3 +44,51 @@ pub(crate) fn host_api(engine: crate::domain::runtime::RuntimeKind) -> Option<En
         }
     }
 }
+
+/// The paths under `root` that a container of Docker or rootful Podman on
+/// this host mounts or runs from. `None` when an engine that is installed
+/// cannot be asked, or does not answer in time.
+pub(crate) async fn paths_in_use(root: &std::path::Path) -> Option<Vec<std::path::PathBuf>> {
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+    let installed = |program: &str| {
+        ["/usr/bin", "/usr/local/bin"]
+            .iter()
+            .any(|directory| std::path::Path::new(directory).join(program).exists())
+    };
+    let podman = std::path::Path::new(ROOTFUL_PODMAN_SOCKET);
+    let engines = [
+        ("docker", EngineApi::local_docker()),
+        ("podman", podman.exists().then(|| EngineApi::at(podman))),
+    ];
+    let mut found = Vec::new();
+    let mut asked = 0;
+    for (program, api) in engines {
+        let Some(api) = api else {
+            if installed(program) {
+                tracing::warn!(
+                    program,
+                    "the engine is installed and its API socket cannot be read, so no commit tree is removed"
+                );
+                return None;
+            }
+            continue;
+        };
+        let paths = crate::adapters::runtime::engine_containers::paths_in_use(&api, root);
+        match tokio::time::timeout(PATIENCE, paths).await {
+            Ok(Ok(paths)) => found.extend(paths),
+            Ok(Err(error)) => {
+                tracing::warn!(program, %error, "the engine did not say which commit trees its containers use");
+                return None;
+            }
+            Err(_) => {
+                tracing::warn!(
+                    program,
+                    "the engine did not say in time which commit trees its containers use"
+                );
+                return None;
+            }
+        }
+        asked += 1;
+    }
+    (asked > 0).then_some(found)
+}

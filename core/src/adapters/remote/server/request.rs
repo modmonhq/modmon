@@ -252,17 +252,21 @@ impl RemoteDaemon {
         &self,
         writer: &mut W,
         context: &RemoteRequestContext,
-        method_name: &str,
+        (method_name, mutation): (&str, bool),
         outcome: RequestOutcome,
     ) -> Result<(), MmError>
     where
         W: AsyncWrite + Unpin + ?Sized,
     {
         let operation_nonce = context.operation_nonce;
+        let phase = |phase: &str| unwritten_for_read(mutation, self.journal.set_request_phase(operation_nonce, phase));
+        let audit = |outcome: &str, code: Option<&str>| {
+            unwritten_for_read(mutation, self.audit(context, method_name, outcome, code))
+        };
         match outcome {
             RequestOutcome::Done => {
-                self.journal.set_request_phase(operation_nonce, "succeeded")?;
-                self.audit(context, method_name, "succeeded", None)
+                phase("succeeded")?;
+                audit("succeeded", None)
             }
             RequestOutcome::Undelivered(error) => {
                 tracing::warn!(
@@ -270,16 +274,13 @@ impl RemoteDaemon {
                     %error,
                     "a request did what it was asked, and its answer did not reach the client"
                 );
-                self.journal.set_request_phase(operation_nonce, "succeeded")?;
-                self.audit(context, method_name, "succeeded", None)?;
-                self.audit(context, method_name, "undelivered", Some(error.code()))
+                phase("succeeded")?;
+                audit("succeeded", None)?;
+                audit("undelivered", Some(error.code()))
             }
             RequestOutcome::Failed(error, changed) => {
-                self.journal.set_request_phase(
-                    operation_nonce,
-                    if changed { "unknown" } else { "failed" },
-                )?;
-                self.audit(context, method_name, "failed", Some(error.code()))?;
+                phase(if changed { "unknown" } else { "failed" })?;
+                audit("failed", Some(error.code()))?;
                 send_operation_error(
                     writer,
                     (context.protocol, context.request_id),
@@ -461,5 +462,18 @@ impl RemoteDaemon {
                 message: "a request reached no handler".to_owned(),
             }),
         }
+    }
+}
+
+/// What a request that changes nothing does when the host cannot write its
+/// journal or audit record, such as on a full disk: it goes on, so that the
+/// host can still be looked at. A request that changes the host stops.
+fn unwritten_for_read(mutation: bool, written: Result<(), MmError>) -> Result<(), MmError> {
+    match written {
+        Err(MmError::Io { context, source }) if !mutation => {
+            tracing::warn!(%context, error = %source, "a read goes on without its record");
+            Ok(())
+        }
+        written => written,
     }
 }

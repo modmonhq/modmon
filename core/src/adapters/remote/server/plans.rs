@@ -522,7 +522,9 @@ impl RemoteDaemon {
                 release: release.cloned(),
             });
             Ok(())
-        })
+        })?;
+        self.prune_after_deployment(binding.project_id, &binding.environment).await;
+        Ok(())
     }
 
     /// Applies the reviewed access change: writes this host's record, lifts

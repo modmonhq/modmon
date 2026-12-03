@@ -26,7 +26,8 @@ Compose for this setup.
 
 Configuration is root-owned with mode `0600`. Nobody edits checkouts on the
 host: `mmd` fetches each commit from the origin pinned for the project and
-keeps one immutable directory per commit.
+keeps one immutable directory per commit, removing the ones no deployment
+needs; see [keep the host's disk from filling](./remote-daemon.md#keep-the-hosts-disk-from-filling).
 
 For rootful Docker, use the supplied hardened root system unit. For rootless
 Podman, use a system unit running as a dedicated runtime owner with private

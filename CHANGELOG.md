@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `environments:` on a schedule runs it in only some of its job's
   environments; `mm config validate` refuses a name the job does not run in.
+- `mm target nodes` and `mm doctor` warn when a node's root filesystem, mm's
+  state, its commit trees, or the engine's image store is nearly full
+  (`MM_NODE_DISK_NEARLY_FULL`, `MM_NODE_DISK_FULL`).
 
 ### Fixed
 
@@ -21,6 +24,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   no longer refuse the change. Nodes on this `mmd` keep the value too, so a
   service placed on them later reads it at that deployment; nodes on `mmd`
   0.1.4 or older are left out and named (#96).
+- `mmd` no longer keeps every deployed commit's tree under `/srv/mm/projects`
+  until the disk fills. After each deployment and when it starts, it removes
+  the trees no deployment, plan, or container needs, keeping the three most
+  recent; `keep-commits` in `/etc/mm/host.yaml` changes that.
+- A host whose disk is full still answers reads (status, logs, nodes, doctor,
+  MCP reads) when `mmd` cannot write its request journal or audit log.
 
 ## [0.1.4] - 2026-11-26
 

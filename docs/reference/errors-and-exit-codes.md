@@ -285,7 +285,11 @@ answer), the note `MM_DAEMON_RESTARTED` (it started in the last 15 minutes),
 the note `MM_OPERATION_IN_FLIGHT` and the warning `MM_OPERATION_STUCK` (an
 operation past its deadline, or not at work for two minutes; `mm deploy
 cancel` stops it), `MM_CHILD_PAST_DEADLINE` (a process `mmd` started is still
-there after its deadline), and `MM_SERVICE_NOT_CONVERGED` (a service whose
+there after its deadline), the warning `MM_NODE_DISK_NEARLY_FULL` and the error
+`MM_NODE_DISK_FULL` (a filesystem `mmd` or the engine writes to has less than
+10% or 1% free; see
+[keep the host's disk from filling](../remote-daemon.md#keep-the-hosts-disk-from-filling)),
+and `MM_SERVICE_NOT_CONVERGED` (a service whose
 containers on a node are not all ready). It also reports what
 `mm target mesh status` finds between the nodes: `MM_MESH_NO_HANDSHAKE` (two
 nodes do not hear each other; the help names the UDP port and both addresses),

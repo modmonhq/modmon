@@ -42,6 +42,7 @@ fn host() -> HostPolicy {
         runtimes: BTreeSet::new(),
         exposed_runtime: None,
         metrics: None,
+        keep_commits: None,
     }
 }
 

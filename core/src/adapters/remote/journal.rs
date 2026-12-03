@@ -354,6 +354,35 @@ impl RemoteJournal {
         Ok(Some(seal))
     }
 
+    /// The commits of the plans for `environment` made within `within`:
+    /// a plan that may still be applied needs its commit's tree.
+    pub(super) fn planned_commits(
+        &self,
+        project: crate::domain::workspace::ProjectId,
+        environment: &str,
+        within: Duration,
+    ) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(self.root.join("plans")) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .metadata()
+                    .and_then(|metadata| metadata.modified())
+                    .is_ok_and(|modified| !modified.elapsed().is_ok_and(|age| age > within))
+            })
+            .filter_map(|entry| {
+                let bytes = fs::read(entry.path()).ok()?;
+                let plan = serde_json::from_slice::<StoredRemotePlan>(&bytes).ok()?;
+                let binding = plan.binding();
+                (binding.project_id == project && binding.environment == environment)
+                    .then(|| binding.commit.clone())
+            })
+            .collect()
+    }
+
     /// Whether a plan was already claimed by an apply.
     pub(super) fn is_claimed(&self, hash: &str) -> Result<bool, MmError> {
         Ok(self.hashed_path("claims", hash)?.exists())

@@ -269,6 +269,10 @@ pub struct HostPolicy {
     /// What `mmd` serves at `/metrics` on this host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metrics: Option<HostMetrics>,
+    /// How many of each environment's newest commit trees stay besides the
+    /// ones a deployment needs; `DEFAULT_KEEP_COMMITS` when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_commits: Option<u32>,
 }
 
 impl HostPolicy {
@@ -300,6 +304,15 @@ impl HostPolicy {
         self.validate_runtimes()?;
         if let Some(metrics) = &self.metrics {
             metrics.validate()?;
+        }
+        if self
+            .keep_commits
+            .is_some_and(|keep| keep > crate::domain::host_disk::MAX_KEEP_COMMITS)
+        {
+            return Err(format!(
+                "keep-commits may be at most {}",
+                crate::domain::host_disk::MAX_KEEP_COMMITS
+            ));
         }
         self.validate_host_paths()?;
         for (id, project) in &self.projects {

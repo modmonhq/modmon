@@ -183,6 +183,9 @@ projects:
   has to send, and `mesh: true` with a `mesh-token-file` of its own to serve
   every project's metrics to the other hosts of the cluster.
   See [collect node and service metrics](./how-to/metrics.md#settings-in-the-host-policy).
+- **`keep-commits`**, at the top of the file, is how many of each
+  environment's recent commit trees stay besides the ones a deployment needs;
+  3 by default. See [keep the host's disk from filling](#keep-the-hosts-disk-from-filling).
 - **`runtimes`** and **`exposed-runtime`**, at the top of the file, say which
   OCI runtimes a service may name and which one the host runs everything
   under that is reachable from outside. Without them a service that sets
@@ -1002,6 +1005,44 @@ planned commit, either for this environment or for one whose configuration
 builds the same units. See [deploy a build to a remote
 host](./concepts/builds-and-deployments.md#deploy-a-build-to-a-remote-host).
 
+### Keep the host's disk from filling
+
+Each deployed commit gets its own tree under
+`/srv/mm/projects/<uuid>/<env>/<sha12>/`. After every deployment, and when it
+starts, `mmd` removes the trees an environment no longer needs. It keeps:
+
+- the commit the environment runs and the one
+  [`mm deploy rollback`](#return-to-the-previous-deployment) returns to;
+- the commit of a deployment in progress or left unfinished, and of plans made
+  in the last ten minutes;
+- every tree a container on the host mounts or runs from;
+- the three trees used most recently.
+
+To keep more or fewer recent trees, set `keep-commits` (0 to 100) at the top of
+`/etc/mm/host.yaml`. The next deployment uses it:
+
+```yaml
+keep-commits: 10
+```
+
+When the container engine does not say which trees its containers use, `mmd`
+removes none and logs why; `journalctl -u mmd` shows it. Planning a removed
+commit again fetches it again, or, with `delivery: push`, sends it again. A host
+upgraded from an earlier version removes the trees it kept when its new `mmd`
+starts.
+
+`mm target nodes` adds a line under a node whose root filesystem,
+`/var/lib/mm`, `/srv/mm/projects`, or engine image store is nearly full, and
+`mm doctor` reports it: `MM_NODE_DISK_NEARLY_FULL` with less than 10% free (5
+GiB on a large disk), `MM_NODE_DISK_FULL` with less than 1% (256 MiB). The node
+needs `mmd` 0.1.5 or later for both. Images take space too: `docker image prune
+-a` or `podman image prune -a` on the node removes the ones no container uses.
+
+On a full disk, reads keep working: `mm service status`, `mm service logs`,
+`mm target nodes`, `mm doctor`, and the MCP reads are answered even when `mmd`
+cannot write its request journal or audit log. Commands that change the host,
+`mm exec` among them, are refused until there is space again.
+
 ### Deploy from CI
 
 Build once in a CI environment, then deploy that build to each environment
@@ -1740,7 +1781,8 @@ of the daemon that does not answer (`MM_DAEMON_NOT_ANSWERING`), a recent
 restart (`MM_DAEMON_RESTARTED`), operations in flight (`MM_OPERATION_IN_FLIGHT`,
 or `MM_OPERATION_STUCK` once one is past its deadline or not at work for two
 minutes), child processes still there after their deadline
-(`MM_CHILD_PAST_DEADLINE`), and services that have not converged
+(`MM_CHILD_PAST_DEADLINE`), a disk nearly full (`MM_NODE_DISK_NEARLY_FULL`,
+`MM_NODE_DISK_FULL`), and services that have not converged
 (`MM_SERVICE_NOT_CONVERGED`). It needs read access to the environment, not
 root.
 

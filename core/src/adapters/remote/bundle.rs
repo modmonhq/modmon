@@ -66,7 +66,12 @@ pub struct DeliveryScope<'a> {
 }
 
 impl ProjectRepositories {
-    fn record_path(&self, project: ProjectId, environment: &str, commit: &str) -> PathBuf {
+    pub(super) fn record_path(
+        &self,
+        project: ProjectId,
+        environment: &str,
+        commit: &str,
+    ) -> PathBuf {
         self.project_state(project)
             .join("bundles")
             .join(environment)
@@ -124,7 +129,9 @@ impl ProjectRepositories {
                 ),
             }
         })?;
-        Ok((self.checkout_path(project, environment, commit), record))
+        let checkout = self.checkout_path(project, environment, commit);
+        super::git::touch_tree(&checkout);
+        Ok((checkout, record))
     }
 
     /// Keeps the branches a client states for a commit the host holds.

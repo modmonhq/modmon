@@ -41,9 +41,10 @@ impl RemoteDaemon {
     /// undoes it without a manual step.
     pub fn resume_after_restart(&self) -> Result<(), MmError> {
         let now = now_unix_ms()?;
-        let requests = self.journal.interrupt_open_requests()?;
-        if requests > 0 {
-            tracing::warn!(requests, "the daemon started while requests were running here; they are marked interrupted");
+        match self.journal.interrupt_open_requests() {
+            Ok(0) => {}
+            Ok(requests) => tracing::warn!(requests, "the daemon started while requests were running here; they are marked interrupted"),
+            Err(error) => tracing::warn!(%error, "the requests the last daemon left open are not marked interrupted"),
         }
         // Without a policy that loads there is nothing to resume yet: a
         // rollout's lease runs out by itself.
@@ -76,12 +77,15 @@ impl RemoteDaemon {
                 "the daemon started while a rollout was in progress here; its lock is released{}",
                 if began { " and the rollout is marked interrupted" } else { "" }
             );
-            self.journal.audit(&serde_json::json!({
+            let audited = self.journal.audit(&serde_json::json!({
                 "timestamp_unix_ms": now, "event": "rollout-interrupted",
                 "project_id": project, "environment": environment, "plan_hash": plan_hash,
                 "began": began, "result": "interrupted",
                 "daemon_version": env!("CARGO_PKG_VERSION"),
-            }))?;
+            }));
+            if let Err(error) = audited {
+                tracing::warn!(%environment, %error, "the interrupted rollout is not in the audit log");
+            }
         }
         Ok(())
     }
