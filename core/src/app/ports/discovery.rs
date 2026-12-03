@@ -120,4 +120,9 @@ pub trait IngressHost: Send + Sync {
 
     /// The other environments the node serves on ports 80 and 443.
     fn public_tables(&self, except: &str) -> Result<Vec<String>, MmError>;
+
+    /// Why the node's proxy does not run and could not be started again.
+    fn proxy_down(&self) -> Option<String> {
+        None
+    }
 }

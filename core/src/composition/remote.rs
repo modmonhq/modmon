@@ -268,6 +268,10 @@ impl crate::app::ports::RemoteUseCases for DaemonUseCaseAdapter {
         super::engine_api::paths_in_use(root).await
     }
 
+    fn ingress_proxy_down(&self) -> Option<String> {
+        self.node_host.as_ref()?.ingress.proxy_down()
+    }
+
     async fn secret_store(
         &self,
         scope: &crate::domain::remote::RemoteScope,

@@ -216,6 +216,12 @@ pub trait RemoteUseCases: Send + Sync {
         None
     }
 
+    /// Why the node's ingress proxy does not run and could not be started
+    /// again; `None` where it runs or the host has none.
+    fn ingress_proxy_down(&self) -> Option<String> {
+        None
+    }
+
     /// The host's own WireGuard interface and its peers.
     async fn mesh_status(
         &self,

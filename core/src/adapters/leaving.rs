@@ -258,27 +258,64 @@ impl LeaveKeeper {
     }
 
     /// Waits until every node confirmed each of `ids`, or it is gone.
-    async fn confirmed(&self, ids: &[String]) {
-        let pending = |id: &String| {
-            read_whole(&self.directory.join(format!("{id}.json")))
-                .ok()
-                .flatten()
-                .and_then(|bytes| serde_json::from_slice::<LeaveRecord>(&bytes).ok())
-                .is_some_and(|record| record.confirmed_unix_ms.is_none())
-        };
-        while ids.iter().any(pending) {
+    async fn confirmed(&self, ids: &[String]) -> Result<(), MmError> {
+        while ids.iter().any(|id| self.unconfirmed(id)) {
+            self.unless_blocked(ids).await?;
             tokio::time::sleep(LOOK / 2).await;
         }
+        Ok(())
     }
 
     /// Waits until none of `ids` is leaving any more.
-    async fn gone(&self, ids: &[String]) {
+    async fn gone(&self, ids: &[String]) -> Result<(), MmError> {
         while ids
             .iter()
             .any(|id| self.directory.join(format!("{id}.json")).exists())
         {
+            self.unless_blocked(ids).await?;
             tokio::time::sleep(LOOK / 2).await;
         }
+        Ok(())
+    }
+
+    fn unconfirmed(&self, id: &str) -> bool {
+        read_whole(&self.directory.join(format!("{id}.json")))
+            .ok()
+            .flatten()
+            .and_then(|bytes| serde_json::from_slice::<LeaveRecord>(&bytes).ok())
+            .is_some_and(|record| record.confirmed_unix_ms.is_none())
+    }
+
+    /// Gives up the leaves of `ids` no node confirmed yet when an ingress
+    /// proxy they wait for is down: those containers are routed to again.
+    async fn unless_blocked(&self, ids: &[String]) -> Result<(), MmError> {
+        let Some(fault) = ids
+            .iter()
+            .filter(|id| self.unconfirmed(id))
+            .find_map(|id| self.names.leave_blocked(id))
+        else {
+            return Ok(());
+        };
+        let turn = self.turn.lock().await;
+        let mut taken_back = Vec::new();
+        for record in self.records()? {
+            if ids.contains(&record.id) && record.confirmed_unix_ms.is_none() {
+                remove(&self.directory.join(record.file_name()))?;
+                self.names.recall_leaving(std::slice::from_ref(&record.id));
+                taken_back.push(record.name);
+            }
+        }
+        drop(turn);
+        tracing::warn!(containers = ?taken_back, %fault, "leaving containers were taken back");
+        let again = if taken_back.is_empty() {
+            String::new()
+        } else {
+            format!("; mm routes to {} again", taken_back.join(", "))
+        };
+        Err(MmError::Remote {
+            code: crate::domain::cluster_ingress::PROXY_DOWN_CODE,
+            message: format!("{fault}. A container leaves only once that proxy runs{again}"),
+        })
     }
 }
 
@@ -475,20 +512,17 @@ impl ContainerLeaving for LeaveKeeper {
 
     async fn leave(&self, containers: &[String], drain: Duration) -> Result<(), MmError> {
         let ids = self.begin(containers, drain).await?;
-        self.gone(&ids).await;
-        Ok(())
+        self.gone(&ids).await
     }
 
     async fn leave_confirmed(&self, containers: &[String], drain: Duration) -> Result<(), MmError> {
         let ids = self.begin(containers, drain).await?;
-        self.confirmed(&ids).await;
-        Ok(())
+        self.confirmed(&ids).await
     }
 
     async fn restart(&self, containers: &[String], drain: Option<Duration>) -> Result<(), MmError> {
         let ids = self.begin_as(containers, drain, true).await?;
-        self.gone(&ids).await;
-        Ok(())
+        self.gone(&ids).await
     }
 
     fn leaving_now(&self) -> Result<Vec<String>, MmError> {

@@ -9,7 +9,7 @@ use crate::domain::remote::RemoteError;
 
 /// Every code a daemon error can carry that has no variant of its own
 /// here; `MmError::code` hands out `&'static str`.
-const CODES: [&str; 40] = [
+const CODES: [&str; 41] = [
     "MM_APPLY_STOPPED",
     "MM_BUILD_REQUIRED",
     "MM_CONFIG_EXISTS",
@@ -21,6 +21,7 @@ const CODES: [&str; 40] = [
     "MM_DEPLOY_RUNNING",
     "MM_ENVIRONMENT_REQUIRED",
     "MM_HOST_BUSY",
+    "MM_INGRESS_PROXY_DOWN",
     "MM_IO",
     "MM_NODE_MISMATCH",
     "MM_NOT_DEPLOYED",

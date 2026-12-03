@@ -2608,6 +2608,18 @@ drops no request while another container of the service runs. `mm service
 restart` restarts a service's containers on a cluster this way, one at a
 time (see [restart a service](runtime-observability.md#restart-a-service)).
 
+Step 1 needs every ingress proxy to run. Each ingress node's `mmd` checks
+every 30 seconds, and whenever the proxy stops loading its routes, that the
+proxy and tunnel connector containers (the Compose project `mm-ingress`)
+run. When one is gone or stopped, `mmd` starts the project again. When that
+fails, a rollout step that is waiting for a container to leave stops with
+`MM_INGRESS_PROXY_DOWN` instead of waiting until its deadline. The error
+names the node and the `compose up` command that shows why the proxy does
+not start. The containers that step was taking out get requests again, so a
+rollback or `mm deploy cancel` leaves the service answering. `mm doctor`
+reports the same problem for the node. Fix the cause, wait for `mmd` to start
+the proxy on its next try, and deploy again.
+
 #### Limits
 
 - Ports 80 and 443 of an ingress node belong to the proxy, for every

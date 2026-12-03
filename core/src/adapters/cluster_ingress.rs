@@ -37,6 +37,8 @@ mod acme;
 pub use acme::forget_provided_certificates;
 #[path = "cluster_ingress/proxy.rs"]
 mod proxy;
+#[path = "cluster_ingress/repair.rs"]
+mod repair;
 #[path = "cluster_ingress/tunnel.rs"]
 mod tunnel;
 pub use tunnel::{ready_connections, tunnel_directory, write_connector_files};
@@ -56,6 +58,8 @@ const START_PATIENCE: Duration = Duration::from_secs(300);
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 /// How long a tunnel connector may take to connect to Cloudflare.
 const READY_PATIENCE: Duration = Duration::from_secs(90);
+/// How often the keeper looks whether the proxy's containers run.
+const LOOK_AT_CONTAINERS: Duration = Duration::from_secs(30);
 
 /// Where the proxy is, what it runs, and the engine that runs it; tests use
 /// another port and image.
@@ -72,6 +76,9 @@ pub struct IngressOptions {
     /// The loopback ports tunnel connectors answer their readiness on.
     pub metrics_ports: std::ops::RangeInclusive<u16>,
     pub ready_patience: Duration,
+    /// How often the keeper looks whether the proxy's containers run, and
+    /// starts them again when they do not.
+    pub look_every: Duration,
 }
 
 impl IngressOptions {
@@ -85,6 +92,7 @@ impl IngressOptions {
             connector_user: Some(CONNECTOR_USER),
             metrics_ports: METRICS_PORTS,
             ready_patience: READY_PATIENCE,
+            look_every: LOOK_AT_CONTAINERS,
         }
     }
 
@@ -149,15 +157,22 @@ impl IngressKeeper {
         Ok(tables.len())
     }
 
-    /// Keeps the proxy's file up to date until the process ends.
+    /// Keeps the proxy running and its file up to date until the process
+    /// ends.
     pub async fn run(self: Arc<Self>) {
         // A file written from an empty map would take every backend away.
         self.names.settled().await;
         let mut generation = self.names.generation();
         let mut written = Written::default();
+        let mut looks = repair::Looks::default();
         loop {
             let asked = self.asked.load(Ordering::SeqCst);
-            match self.refresh(&mut written).await {
+            let outcome = match self.keep_running(&mut written, &mut looks).await {
+                Ok(()) => self.refresh(&mut written).await,
+                Err(error) => Err(error),
+            };
+            looks.refreshed(outcome.is_ok());
+            match outcome {
                 Ok(()) => {
                     self.served.send_replace(asked);
                 }
@@ -183,6 +198,7 @@ impl IngressKeeper {
         let tables = self.tables()?;
         if tables.is_empty() {
             self.names.proxy_runs(None);
+            self.names.proxy_down(None);
             written.input = None;
             return Ok(());
         }
@@ -454,6 +470,10 @@ impl IngressHost for IngressKeeper {
             })
             .map(|(name, _)| name)
             .collect())
+    }
+
+    fn proxy_down(&self) -> Option<String> {
+        self.names.proxy_fault()
     }
 }
 

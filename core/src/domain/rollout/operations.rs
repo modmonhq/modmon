@@ -103,6 +103,10 @@ pub struct DaemonHealth {
     /// trees; empty from an `mmd` older than 0.1.5.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disks: Vec<crate::domain::host_disk::DiskSpace>,
+    /// On an ingress node: why its proxy does not run and could not be
+    /// started again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ingress_proxy_down: Option<String>,
 }
 
 /// What `mm deploy cancel` did on one host.
@@ -204,6 +208,14 @@ pub fn daemon_diagnostics(
     use crate::domain::diagnostic::Diagnostic;
 
     let mut found = Vec::new();
+    if let Some(fault) = &health.ingress_proxy_down {
+        found.push(
+            Diagnostic::error(crate::domain::cluster_ingress::PROXY_DOWN_CODE, fault.clone())
+                .with_help(
+                    "a rollout that replaces a routed container stops until the proxy runs; `journalctl -u mmd` on the node shows each attempt to start it",
+                ),
+        );
+    }
     for part in &health.not_answering {
         found.push(
             Diagnostic::error(
