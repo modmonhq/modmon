@@ -791,6 +791,7 @@ fn schedule() -> ScheduleConfig {
     ScheduleConfig {
         job: "task".to_owned(),
         cron: "* * * * *".to_owned(),
+        environments: None,
         timezone: "UTC".to_owned(),
         enabled: true,
         starts_at: None,
@@ -924,6 +925,8 @@ fn ordered(setup: &Setup) -> Result<Vec<String>, MmError> {
 
 #[path = "job_scheduler/cases.rs"]
 mod cases;
+#[path = "job_scheduler/environments.rs"]
+mod environments;
 #[path = "job_scheduler/pulls.rs"]
 mod pulls;
 #[path = "job_scheduler/stuck_runs.rs"]

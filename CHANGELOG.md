@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `environments:` on a schedule runs it in only some of its job's
+  environments; `mm config validate` refuses a name the job does not run in.
+
+### Fixed
+
+- A job whose `environments:` leaves out an environment no longer fails that
+  environment's plan with "a schedule references a job fixed to a different
+  environment"; the environment has neither the job nor its schedules.
+
 ## [0.1.4] - 2026-11-26
 
 Remote protocol: 1. `mm` 0.1.4 works with hosts on 0.1.2 and 0.1.3, and

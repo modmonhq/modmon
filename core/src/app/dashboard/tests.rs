@@ -213,6 +213,7 @@ fn definitions() -> DesiredDefinitions {
             ScheduleConfig {
                 job: "task".to_owned(),
                 cron: "* * * * *".to_owned(),
+                environments: None,
                 timezone: "UTC".to_owned(),
                 enabled: true,
                 starts_at: None,

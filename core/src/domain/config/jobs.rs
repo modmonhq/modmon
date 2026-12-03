@@ -118,6 +118,15 @@ impl JobConfig {
 pub struct ScheduleConfig {
     pub job: String,
     pub cron: String,
+    /// The environments the schedule runs in, each one its job runs in;
+    /// every environment its job runs in when left out. `environment:`
+    /// with one name is read the same way.
+    #[serde(
+        default,
+        alias = "environment",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub environments: Option<JobEnvironments>,
     #[serde(default = "default_timezone")]
     pub timezone: String,
     #[serde(default = "super::default_true")]
@@ -136,6 +145,16 @@ pub struct ScheduleConfig {
     pub retry: Option<RetryPolicyConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<DurationSpec>,
+}
+
+impl ScheduleConfig {
+    /// Whether the schedule belongs to `environment`, when its job does.
+    #[must_use]
+    pub fn runs_in(&self, environment: &str) -> bool {
+        self.environments
+            .as_ref()
+            .is_none_or(|names| names.names().contains(&environment))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

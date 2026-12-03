@@ -13,23 +13,49 @@ pub(crate) fn desired_definitions(
         })
         .map(|(name, job)| (name.clone(), job.clone()))
         .collect::<BTreeMap<_, _>>();
+    if let Some((name, schedule)) = document
+        .config
+        .schedules
+        .iter()
+        .find(|(_, schedule)| !document.config.jobs.contains_key(&schedule.job))
+    {
+        return Err(MmError::Environment {
+            message: format!(
+                "schedule '{name}' references unknown job '{}'",
+                schedule.job
+            ),
+        });
+    }
     let schedules = document
         .config
         .schedules
         .iter()
-        .filter(|(_, schedule)| jobs.contains_key(&schedule.job))
+        .filter(|(_, schedule)| jobs.contains_key(&schedule.job) && schedule.runs_in(environment))
         .map(|(name, schedule)| (name.clone(), schedule.clone()))
         .collect();
-    if document.config.schedules.values().any(|schedule| {
-        document.config.jobs.get(&schedule.job).is_none_or(|job| {
-            job_service_active(document, job, environment) && !jobs.contains_key(&schedule.job)
-        })
-    }) {
+    Ok(DesiredDefinitions { jobs, schedules })
+}
+
+pub(super) fn active_schedule<'a>(
+    document: &'a ConfigDocument,
+    environment: &str,
+    name: &str,
+) -> Result<&'a ScheduleConfig, MmError> {
+    let schedule = document
+        .config
+        .schedules
+        .get(name)
+        .ok_or_else(|| MmError::Environment {
+            message: format!("schedule '{name}' is not configured"),
+        })?;
+    if !schedule.runs_in(environment) {
         return Err(MmError::Environment {
-            message: "a schedule references a job fixed to a different environment".to_owned(),
+            message: format!(
+                "schedule '{name}' does not run in environment '{environment}': schedules.{name}.environments leaves it out"
+            ),
         });
     }
-    Ok(DesiredDefinitions { jobs, schedules })
+    Ok(schedule)
 }
 
 pub(super) fn active_job<'a>(

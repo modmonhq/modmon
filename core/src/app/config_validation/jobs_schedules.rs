@@ -181,6 +181,7 @@ fn validate_schedules(document: &ConfigDocument, report: &mut ValidationReport) 
                 .at_path(config_file),
             );
         }
+        validate_schedule_environments(name, schedule, document, config_file, report);
         validate_schedule_timing(name, schedule, config_file, report);
         if schedule.jitter.parse().map_or(true, |jitter| {
             jitter > std::time::Duration::from_secs(24 * 60 * 60)
@@ -223,6 +224,44 @@ fn validate_schedules(document: &ConfigDocument, report: &mut ValidationReport) 
                     format!("schedule '{name}' timeout override must be greater than zero and no more than 24h"),
                 )
                 .at_path(config_file),
+            );
+        }
+    }
+}
+
+fn validate_schedule_environments(
+    name: &str,
+    schedule: &crate::domain::config::ScheduleConfig,
+    document: &ConfigDocument,
+    path: &Path,
+    report: &mut ValidationReport,
+) {
+    let job = document.config.jobs.get(&schedule.job);
+    for environment in schedule.environments.iter().flat_map(|names| names.names()) {
+        if !document.config.environments.contains_key(environment) {
+            report.push(
+                Diagnostic::error(
+                    "MM_SCHEDULE_ENVIRONMENT_UNKNOWN",
+                    format!(
+                        "schedules.{name}.environments references unknown environment '{environment}'"
+                    ),
+                )
+                .at_path(path),
+            );
+        } else if job.is_some_and(|job| {
+            job.environments
+                .as_ref()
+                .is_some_and(|names| !names.names().contains(&environment))
+        }) {
+            report.push(
+                Diagnostic::error(
+                    "MM_SCHEDULE_ENVIRONMENT_INVALID",
+                    format!(
+                        "schedules.{name}.environments names '{environment}', where job '{}' does not run; add it to jobs.{}.environments or remove it from schedules.{name}.environments",
+                        schedule.job, schedule.job
+                    ),
+                )
+                .at_path(path),
             );
         }
     }
