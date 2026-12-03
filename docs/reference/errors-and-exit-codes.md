@@ -75,6 +75,7 @@ Human output prints the corresponding quoted command. Other errors may have
 | `MM_HOST_BUSY`                    |                       3 | A change to a remote host waited for another operation that is changing the same host and ran out of time. The message says whose operation and since when. Nothing was changed; run the command again. |
 | `MM_TUNNEL_TOKEN_MISSING`         |                       3 | An environment with `ingress.type: cloudflared` cannot plan: the secret its `cloudflared.token` names is not declared, has no value on an ingress node, or does not hold a Cloudflare Tunnel token. The message names the `mm secret set` command. |
 | `MM_TUNNEL_NOT_CONNECTED`         |                       3 | A node's Cloudflare Tunnel connector held no connection to Cloudflare within 90 seconds of a deployment. That node went back to what it ran before, and the nodes after it were not changed. The message names the connector's container, whose log says why. |
+| `MM_INGRESS_PROXY_DOWN`           |                       3 | A cluster rollout step stopped because a node's ingress proxy or tunnel connector container does not run, and `mmd` could not start it again. The containers the step was taking out get requests again. The message names the node and the `compose up` command that shows why. `mmd` tries again every 30 seconds; deploy again once the proxy runs. |
 | `MM_REMOTE`                       |                       3 | A remote host reported an error under a code this `mm` does not know; the message starts with that code. Upgrade `mm`. |
 | `MM_REMOTE_UPGRADE_REQUIRED`      |                       3 | A host's `mmd` is too old for what this `mm` asked: it could not read the request, which came from a newer `mm`, or the command needs a newer host. Nothing was changed. The message names the host's release and the upgrade, `mm target setup plan --upgrade`. See [compatibility between releases](compatibility.md). |
 | `MM_TERMINAL`                     |                       1 | Prompt or terminal contract failure.                                                                          |
@@ -317,6 +318,8 @@ Cloudflare or does not answer (the help names the connector's log and the
 `mm secret set` command for a refused token), and the warning
 `MM_TUNNEL_PUBLIC_PORTS` for a node that keeps ports 80 and 443 open for
 another environment with public ingress.
+`MM_INGRESS_PROXY_DOWN` names an ingress node whose proxy or tunnel connector
+container does not run and could not be started again.
 `MM_NETWORK_DRIFT` names a node whose firewall rules, routes, bridge settings,
 or network addresses differ from what its last deployment stored for the
 [networks that span the nodes](../remote-daemon.md#networks-across-nodes); the

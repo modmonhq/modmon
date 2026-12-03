@@ -41,6 +41,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   doubled after each restart, at most 30 minutes) and stop after
   `max-restarts` restarts in a row with `MM_SERVICE_RESTART_LIMIT`, even when
   they are spread wider than `window`.
+- A cluster rollout no longer waits until its deadline when an ingress node's
+  proxy container is gone. `mmd` checks that the proxy and tunnel connector
+  containers run, and starts them again when they do not. When that fails,
+  the step stops with `MM_INGRESS_PROXY_DOWN`, which names the node, and the
+  containers it was taking out get requests again. `mm doctor` reports the
+  same problem.
 
 ## [0.1.4] - 2026-11-26
 
