@@ -110,6 +110,7 @@ fn schedule() -> ScheduleConfig {
     ScheduleConfig {
         job: "task".to_owned(),
         cron: "* * * * *".to_owned(),
+        environments: None,
         timezone: "UTC".to_owned(),
         enabled: true,
         starts_at: None,
@@ -170,7 +171,9 @@ fn scheduler_helpers_reject_cross_environment_and_invalid_timeouts()
         .get_mut("every-minute")
         .ok_or("missing schedule fixture")?
         .job = "production-only".to_owned();
-    assert!(desired_definitions(&cross_environment, "local").is_err());
+    let local = desired_definitions(&cross_environment, "local")?;
+    assert!(!local.jobs.contains_key("production-only"));
+    assert!(!local.schedules.contains_key("every-minute"));
     assert!(active_job(&document, "local", "production-only").is_err());
     let mut missing_service = job();
     missing_service.module = "missing".to_owned();
