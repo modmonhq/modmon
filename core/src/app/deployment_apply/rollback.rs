@@ -130,8 +130,13 @@ impl DeploymentService {
             // What the step started leaves first where another node serves
             // its service, as on a stop-first update: no proxy or name
             // sends it a new request while Compose replaces it.
-            self.retire_outdated(previous, &runtime_target, stack, &[])
-                .await?;
+            if let Err(error) = self
+                .retire_outdated(previous, &runtime_target, stack, &[])
+                .await
+                && error.code() != crate::domain::cluster_ingress::PROXY_DOWN_CODE
+            {
+                return Err(error);
+            }
             return self
                 .ports
                 .runtime

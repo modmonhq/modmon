@@ -238,6 +238,10 @@ pub struct NodeRecords {
     /// containers of each use and how many run, and the count it goes by.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scaling: Vec<crate::domain::autoscale::ScaleReport>,
+    /// Why this node's ingress proxy does not run and could not be started
+    /// again: no leave waits on it to confirm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_down: Option<String>,
 }
 
 impl NodeRecords {
@@ -312,6 +316,7 @@ impl NodeRecords {
             leaving: self.leaving.clone(),
             confirmed: self.confirmed.clone(),
             scaling: self.scaling.clone(),
+            proxy_down: self.proxy_down.clone(),
             containers: self
                 .containers
                 .iter()
@@ -346,6 +351,7 @@ impl NodeRecords {
             leaving,
             confirmed,
             scaling,
+            proxy_down,
         } = self;
         let containers = containers
             .into_iter()
@@ -367,9 +373,14 @@ impl NodeRecords {
             leaving,
             confirmed,
             scaling,
+            proxy_down: proxy_down.map(|fault| fault.chars().take(PROXY_DOWN_CHARS).collect()),
         })
     }
 }
+
+/// The longest reason a node takes from another for its ingress proxy
+/// being down.
+pub const PROXY_DOWN_CHARS: usize = 2048;
 
 fn same(left: &str, right: &str) -> bool {
     left.eq_ignore_ascii_case(right)

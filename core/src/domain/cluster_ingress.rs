@@ -53,6 +53,10 @@ pub const PROXY_MEMBER: &str = "mm-ingress-proxy";
 /// The proxy's Compose project on an ingress node.
 pub const PROXY_PROJECT: &str = "mm-ingress";
 
+/// The code of a step or finding about an ingress proxy that does not run
+/// and could not be started again.
+pub const PROXY_DOWN_CODE: &str = "MM_INGRESS_PROXY_DOWN";
+
 /// The ports the proxy takes on every address of an ingress node.
 pub const HTTP_PORT: u16 = 80;
 pub const HTTPS_PORT: u16 = 443;

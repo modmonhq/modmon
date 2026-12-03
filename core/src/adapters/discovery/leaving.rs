@@ -24,6 +24,9 @@ pub(super) struct Leaves {
     /// The generation of the answers the node's ingress proxy runs; `None`
     /// on a node without one.
     proxy: Option<u64>,
+    /// Why the node's ingress proxy does not run and could not be started
+    /// again.
+    proxy_down: Option<String>,
     /// Counts every change of what this node answers and routes to.
     generation: u64,
 }
@@ -44,6 +47,7 @@ impl Leaves {
                 .map(|(id, _)| id.clone())
                 .collect(),
         );
+        records.proxy_down.clone_from(&self.proxy_down);
     }
 }
 
@@ -160,6 +164,35 @@ impl NameResolver {
         })
     }
 
+    /// Why the leave of this node's container `id` cannot be confirmed: an
+    /// ingress proxy that has not run the answers without it, on this node
+    /// or another, is down and could not be started again. `None` while
+    /// every such proxy runs or is being started.
+    #[must_use]
+    pub fn leave_blocked(&self, id: &str) -> Option<String> {
+        let id = short(id);
+        let state = self.read();
+        let (marked, _) = state.leaves.own.get(id)?;
+        if state.leaves.proxy.is_some_and(|applied| applied < *marked)
+            && let Some(fault) = &state.leaves.proxy_down
+        {
+            return Some(fault.clone());
+        }
+        let expiry = Duration::from_millis(PEER_EXPIRY_MS);
+        state
+            .peers
+            .values()
+            .filter(|peer| peer.heard.elapsed() < expiry)
+            .filter_map(|peer| peer.records.as_ref())
+            .filter(|records| {
+                !records
+                    .confirmed
+                    .as_ref()
+                    .is_some_and(|confirmed| confirmed.iter().any(|confirmed| confirmed == id))
+            })
+            .find_map(|records| records.proxy_down.clone())
+    }
+
     /// The generation of what this node answers now, and a way to wait for
     /// the next one.
     #[must_use]
@@ -184,6 +217,19 @@ impl NameResolver {
     /// node runs no proxy (`None`).
     pub fn proxy_runs(&self, generation: Option<u64>) {
         self.write().leaves.proxy = generation;
+    }
+
+    /// The node's ingress proxy does not run and could not be started
+    /// again (`Some`, why), or it runs (`None`). The other nodes hear it
+    /// with the next exchange.
+    pub fn proxy_down(&self, fault: Option<String>) {
+        self.write().leaves.proxy_down = fault;
+    }
+
+    /// Why the node's ingress proxy does not run, as `proxy_down` set it.
+    #[must_use]
+    pub fn proxy_fault(&self) -> Option<String> {
+        self.read().leaves.proxy_down.clone()
     }
 }
 

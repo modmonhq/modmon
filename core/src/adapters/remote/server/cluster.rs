@@ -545,6 +545,7 @@ impl RemoteDaemon {
             operations: self.all_operations(),
             late_children: crate::adapters::process::late_children(now_unix_ms()?),
             disks: Vec::new(),
+            ingress_proxy_down: self.use_cases.ingress_proxy_down(),
         })
     }
 }
