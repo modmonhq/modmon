@@ -216,7 +216,14 @@ pub struct BootstrapAccessReport {
     /// a host that takes the project's files from mm.
     #[serde(default)]
     pub deploy_key: String,
+    /// What setup could not do on the host and went on without, such as a
+    /// container Podman could not start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
+
+const MAX_REPORT_WARNINGS: usize = 32;
+const MAX_REPORT_WARNING_BYTES: usize = 2048;
 
 impl BootstrapAccessReport {
     pub fn validate(&self) -> Result<(), String> {
@@ -240,6 +247,14 @@ impl BootstrapAccessReport {
         if !self.deploy_key.is_empty() {
             parse_public_key(&self.deploy_key)
                 .map_err(|message| format!("host deploy key: {message}"))?;
+        }
+        if self.warnings.len() > MAX_REPORT_WARNINGS
+            || self
+                .warnings
+                .iter()
+                .any(|warning| warning.is_empty() || warning.len() > MAX_REPORT_WARNING_BYTES)
+        {
+            return Err("host reported invalid setup warnings".to_owned());
         }
         Ok(())
     }

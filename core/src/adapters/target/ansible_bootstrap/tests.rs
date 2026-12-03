@@ -88,6 +88,7 @@ impl FakeProcess {
                 "host-key": HOST_KEY,
                 "daemon-fingerprint": "d".repeat(64),
                 "deploy-key": DEPLOY_KEY,
+                "warnings": ["Podman could not start container web-1 (created): crun: boom"],
             })
             .to_string(),
         )
@@ -446,6 +447,10 @@ async fn access_step_runs_mms_playbook_and_returns_the_host_facts()
     let report = execution.access.ok_or("access report missing")?;
     assert_eq!(report.daemon_fingerprint, "d".repeat(64));
     assert_eq!(report.deploy_key, DEPLOY_KEY);
+    assert_eq!(
+        report.warnings,
+        ["Podman could not start container web-1 (created): crun: boom"]
+    );
     assert_eq!(
         *process.calls.lock().map_err(|_| "lock poisoned")?,
         ["id", "ansible-playbook", "ansible-playbook"]

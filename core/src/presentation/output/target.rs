@@ -408,6 +408,9 @@ pub(crate) fn write_target_bootstrap_result(
             "Then apply the users file once with a break-glass key (MM_SSH_KEY)."
         )
         .map_err(output_error)?;
+        for warning in &access.warnings {
+            writeln!(writer, "  warning: {}", terminal_safe(warning)).map_err(output_error)?;
+        }
     }
     writeln!(writer, "  next: {}", terminal_safe(&result.next_command)).map_err(output_error)
 }

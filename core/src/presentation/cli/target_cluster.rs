@@ -355,6 +355,11 @@ fn write_result(result: &ClusterSetupResult, format: OutputFormat) -> Result<(),
                 node.name, node.private_address, node.version, node.daemon_fingerprint
             ));
         }
+        for node in &result.nodes {
+            for warning in &node.warnings {
+                text.push_str(&format!("  warning: {}: {warning}\n", node.name));
+            }
+        }
         text.push_str(&format!(
             "\nWrite the nodes' keys and addresses to the repo with:\n  {}\n",
             result.record_command

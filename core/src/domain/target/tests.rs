@@ -428,14 +428,18 @@ fn bootstrap_access_reports_are_checked() {
         host_key: GITHUB_HOST_KEY.to_owned(),
         daemon_fingerprint: "a".repeat(64),
         deploy_key: OPS_KEY.to_owned(),
+        warnings: vec!["Podman could not start container web-1 (created): crun: boom".to_owned()],
     };
     assert!(report.validate().is_ok());
-    let mutations: [fn(&mut BootstrapAccessReport); 5] = [
+    let mutations: [fn(&mut BootstrapAccessReport); 8] = [
         |report| report.version = "0.1.0; rm".to_owned(),
         |report| report.host_key = format!("{GITHUB_HOST_KEY} root@host"),
         |report| report.host_key = "ssh-ed25519 !!!".to_owned(),
         |report| report.daemon_fingerprint = "A".repeat(64),
         |report| report.deploy_key = "ssh-rsa AAAAB3NzaC1yc2E".to_owned(),
+        |report| report.warnings = vec![String::new()],
+        |report| report.warnings = vec!["x".repeat(2049)],
+        |report| report.warnings = vec!["x".to_owned(); 33],
     ];
     for mutate in mutations {
         let mut candidate = report.clone();

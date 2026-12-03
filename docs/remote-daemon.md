@@ -695,7 +695,26 @@ Compose as the Compose provider of `podman compose`; it starts Podman's API
 socket (`podman.socket`), which that provider and `mmd` talk to, and
 `podman-restart.service`, which starts containers with a restart policy after
 a reboot (before Podman 5.6 it starts only `restart: always`, so setup adds a
-drop-in that includes `unless-stopped`, mm's default on cluster nodes). `mmd` runs as root, so Podman runs rootful there, behind the same
+drop-in that includes `unless-stopped`, mm's default on cluster nodes).
+
+Starting `podman-restart.service` also starts any container already on the
+host that has one of those restart policies. A container that cannot start,
+such as one that crashes at once or was created under an AppArmor profile the
+kernel no longer holds, does not stop setup: setup goes on with its later
+steps and prints a warning for each such container with Podman's reason, for
+example:
+
+```text
+  warning: Podman could not start container shop-web-1 (created): crun: ...
+```
+
+On a cluster each warning starts with the node's name, and `--format json`
+lists them under `warnings` (single-host setup: `access.warnings`; cluster
+setup: each node's `warnings`). When Podman names no container, the warning
+carries the error lines `podman-restart.service` logged. Setup leaves the
+containers themselves as they are.
+
+`mmd` runs as root, so Podman runs rootful there, behind the same
 workload guardrails as Docker Engine. On a cluster node setup records the
 engine in `/etc/mm/node.env` (`MM_RUNTIME`), and `mmd` uses that engine for
 what it does on its own: names, shared storage, its firewall chains,

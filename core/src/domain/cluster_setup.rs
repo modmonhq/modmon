@@ -463,6 +463,9 @@ pub struct ClusterNodeRecord {
     pub host_key: String,
     pub daemon_fingerprint: String,
     pub version: String,
+    /// What setup could not do on the node and went on without.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -30,6 +30,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   recent; `keep-commits` in `/etc/mm/host.yaml` changes that.
 - A host whose disk is full still answers reads (status, logs, nodes, doctor,
   MCP reads) when `mmd` cannot write its request journal or audit log.
+- `mm target setup` on a Podman host no longer fails when
+  `podman-restart.service` cannot start one of the host's existing
+  containers. Setup goes on and prints a warning naming each container
+  Podman could not start and why, also under `warnings` in `--format json`.
 
 ## [0.1.4] - 2026-11-26
 
