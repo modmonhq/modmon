@@ -11,6 +11,7 @@ ignore = [
     { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 has no fixed release; it backs age's p256 recipients, and mm uses only X25519 identities" },
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no replacement release; moving mm and mm-domain to jiff or time is its own change" },
     { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained with no replacement release; it goes with chrono" },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 is affected only on nightly with AVX-512; mm builds on stable, and age pins x25519-dalek 2, which allows no fixed 4.x" },
 ]
 
 [licenses]
