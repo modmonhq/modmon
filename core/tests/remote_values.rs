@@ -66,9 +66,30 @@ struct Node {
     /// The node refuses the commit step.
     refuses_commit: bool,
     unreachable: bool,
+    /// The variables its services read; it refuses any other, as `mmd`
+    /// 0.1.4 does.
+    reads: Vec<&'static str>,
+    /// The node refuses every variable with an environment error.
+    refuses_variables: bool,
 }
 
 impl Node {
+    fn check_variables(&self, changes: &[ValueChange]) -> Result<(), MmError> {
+        for change in changes {
+            if change.kind == ValueKind::Variable
+                && (self.refuses_variables || !self.reads.contains(&change.key.as_str()))
+            {
+                return Err(MmError::Environment {
+                    message: format!(
+                        "'{}' is not a variable 'uat' lets you set on its hosts",
+                        change.key
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn answer(&self) -> Result<(), MmError> {
         if self.unreachable {
             return Err(MmError::Unreachable {
@@ -101,6 +122,7 @@ impl RemoteTransport for Node {
         };
         match stage.step {
             StageStep::Prepare { changes, sealed } => {
+                self.check_variables(&changes)?;
                 if let Some(sealed) = &sealed {
                     self.store
                         .open_staged_values(sealed.as_bytes())?
@@ -138,7 +160,7 @@ impl RemoteTransport for Node {
                     .changes
                     .iter()
                     .map(|change| {
-                        let change = match &change.action {
+                        let store_change = match &change.action {
                             StagedAction::Set { revision } => StoreChange::Set {
                                 revision: revision.clone(),
                                 value: values.remove(0).value,
@@ -148,11 +170,15 @@ impl RemoteTransport for Node {
                             },
                             StagedAction::Discard => StoreChange::Discard,
                         };
-                        Ok(StoreStagedChange {
-                            slot: slot().map_err(|error| MmError::State {
+                        let slot = match change.kind {
+                            ValueKind::Secret => slot().map_err(|error| MmError::State {
                                 message: error.to_string(),
                             })?,
-                            change,
+                            ValueKind::Variable => variable_slot(&change.key),
+                        };
+                        Ok(StoreStagedChange {
+                            slot,
+                            change: store_change,
                         })
                     })
                     .collect::<Result<Vec<_>, MmError>>()?;
@@ -171,21 +197,27 @@ impl RemoteTransport for Node {
         let slot = slot().map_err(|error| MmError::State {
             message: error.to_string(),
         })?;
-        let report = self.store.slot_reports(&[slot])?.remove(0);
+        let mut slots = vec![slot];
+        slots.extend(self.reads.iter().map(|key| variable_slot(key)));
+        let keys = std::iter::once((ValueKind::Secret, "web.app-key"))
+            .chain(self.reads.iter().map(|key| (ValueKind::Variable, *key)));
         Ok(NodeValues {
             node: scope.node,
             commit: "c".repeat(40),
-            values: vec![HostValue {
-                key: "web.app-key".to_owned(),
-                kind: ValueKind::Secret,
-                origin: report.origin,
-                provider: None,
-                services: vec!["web".to_owned()],
-                required: true,
-                active: report.active,
-                staged: report.staged,
-                defaulted: false,
-            }],
+            values: keys
+                .zip(self.store.slot_reports(&slots)?)
+                .map(|((kind, key), report)| HostValue {
+                    key: key.to_owned(),
+                    kind,
+                    origin: report.origin,
+                    provider: None,
+                    services: vec!["web".to_owned()],
+                    required: true,
+                    active: report.active,
+                    staged: report.staged,
+                    defaulted: false,
+                })
+                .collect(),
         })
     }
 
@@ -292,14 +324,23 @@ fn cluster(
     refusing: Option<&str>,
     unreachable: Option<&str>,
 ) -> TestResult<(RemoteEnvironment, Vec<Arc<Node>>)> {
+    cluster_of(directory, |name, store| Node {
+        store,
+        refuses_commit: refusing == Some(name),
+        unreachable: unreachable == Some(name),
+        reads: Vec::new(),
+        refuses_variables: false,
+    })
+}
+
+fn cluster_of(
+    directory: &std::path::Path,
+    node: impl Fn(&str, AgeSecretStore) -> Node,
+) -> TestResult<(RemoteEnvironment, Vec<Arc<Node>>)> {
     let mut nodes = Vec::new();
     let mut remote = Vec::new();
     for (index, name) in ["app-1", "app-2", "app-3"].into_iter().enumerate() {
-        let node = Arc::new(Node {
-            store: store(directory, name)?,
-            refuses_commit: refusing == Some(name),
-            unreachable: unreachable == Some(name),
-        });
+        let node = Arc::new(node(name, store(directory, name)?));
         remote.push(RemoteNode {
             name: Some(name.to_owned()),
             host: format!("203.0.113.{}", index + 1),
@@ -328,6 +369,121 @@ fn set(value: &str) -> Vec<KeyEdit> {
         key: "web.app-key".to_owned(),
         edit: ValueEdit::Set(Zeroizing::new(value.to_owned())),
     }]
+}
+
+fn variable_slot(key: &str) -> StagedSlot {
+    StagedSlot::Variable {
+        environment: "uat".to_owned(),
+        key: key.to_owned(),
+    }
+}
+
+/// app-2 runs the only service that reads `MAIL.SCHEME`; app-1 and app-3
+/// refuse it as `mmd` 0.1.4 does.
+fn mail_on_app_2(directory: &std::path::Path) -> TestResult<(RemoteEnvironment, Vec<Arc<Node>>)> {
+    cluster_of(directory, |name, store| Node {
+        store,
+        refuses_commit: false,
+        unreachable: false,
+        reads: if name == "app-2" {
+            vec!["MAIL.SCHEME", "SITE.URL"]
+        } else {
+            vec!["SITE.URL"]
+        },
+        refuses_variables: false,
+    })
+}
+
+fn set_variable(key: &str) -> Vec<KeyEdit> {
+    vec![KeyEdit {
+        kind: ValueKind::Variable,
+        key: key.to_owned(),
+        edit: ValueEdit::Set(Zeroizing::new("smtps".to_owned())),
+    }]
+}
+
+fn staged_variable(node: &Node, key: &str) -> TestResult<Option<String>> {
+    Ok(node
+        .store
+        .slot_reports(&[variable_slot(key)])?
+        .remove(0)
+        .staged
+        .map(|staged| staged.revision))
+}
+
+#[tokio::test]
+async fn a_variable_only_some_nodes_read_is_staged_on_those_and_the_others_are_named() -> TestResult
+{
+    let directory = temp_dirs::tempdir()?;
+    let (environment, nodes) = mail_on_app_2(directory.path())?;
+    let report = environment
+        .stage_values(set_variable("MAIL.SCHEME"), &AgeValueSealer)
+        .await?;
+    assert_eq!(report.nodes, ["app-2"]);
+    assert_eq!(report.skipped, ["app-1", "app-3"]);
+    assert!(serde_json::to_string(&report)?.contains("\"skipped\":[\"app-1\",\"app-3\"]"));
+    let revision = report.changes[0].action.revision().map(str::to_owned);
+    assert_eq!(staged_variable(&nodes[1], "MAIL.SCHEME")?, revision);
+    assert_eq!(staged_variable(&nodes[0], "MAIL.SCHEME")?, None);
+    assert_eq!(staged_variable(&nodes[2], "MAIL.SCHEME")?, None);
+    let values = environment.host_values().await?;
+    assert!(!values.disagreeing(ValueKind::Variable, "MAIL.SCHEME"));
+
+    let everywhere = environment
+        .stage_values(set_variable("SITE.URL"), &AgeValueSealer)
+        .await?;
+    assert_eq!(everywhere.nodes, ["app-1", "app-2", "app-3"]);
+    assert!(everywhere.skipped.is_empty());
+    assert!(!serde_json::to_string(&everywhere)?.contains("skipped"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_variable_no_node_reads_is_refused_and_no_node_keeps_it() -> TestResult {
+    let directory = temp_dirs::tempdir()?;
+    let (environment, nodes) = mail_on_app_2(directory.path())?;
+    let message = environment
+        .stage_values(set_variable("NOBODY.READS"), &AgeValueSealer)
+        .await
+        .err()
+        .ok_or("the stage should fail")?
+        .to_string();
+    assert!(
+        message.contains("is not a variable 'uat' lets you set"),
+        "{message}"
+    );
+    assert!(message.contains("No node keeps it"), "{message}");
+    for node in &nodes {
+        assert_eq!(staged_variable(node, "NOBODY.READS")?, None);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_node_that_reads_the_variable_and_still_refuses_stops_the_stage() -> TestResult {
+    let directory = temp_dirs::tempdir()?;
+    let (environment, nodes) = cluster_of(directory.path(), |name, store| Node {
+        store,
+        refuses_commit: false,
+        unreachable: false,
+        reads: vec!["SITE.URL"],
+        refuses_variables: name == "app-3",
+    })?;
+    let message = environment
+        .stage_values(set_variable("SITE.URL"), &AgeValueSealer)
+        .await
+        .err()
+        .ok_or("the stage should fail")?
+        .to_string();
+    assert!(message.contains("app-3"), "{message}");
+    for node in &nodes {
+        assert_eq!(
+            staged_variable(node, "SITE.URL")?,
+            None,
+            "no node keeps a partial stage"
+        );
+    }
+    Ok(())
 }
 
 fn staged_revision(node: &Node) -> TestResult<Option<String>> {
@@ -743,5 +899,167 @@ async fn a_secret_its_templates_default_reads_as_default_until_a_value_is_live()
         assert_eq!(node.store.go_live(&[(slot()?, revision.clone())], 11)?, 1);
     }
     assert_eq!(defaulted(&environment.host_values().await?), [false; 3]);
+    Ok(())
+}
+
+fn write_shop(checkout: &std::path::Path, mail_on: &str) -> TestResult {
+    for module in ["web", "mail"] {
+        std::fs::create_dir_all(checkout.join(module))?;
+    }
+    std::fs::create_dir_all(checkout.join(".config"))?;
+    std::fs::write(
+        checkout.join("compose.yaml"),
+        "services:\n  web:\n    image: docker.io/library/alpine:3.22\n  mail:\n    image: docker.io/library/alpine:3.22\n",
+    )?;
+    std::fs::write(
+        checkout.join("web/.env.example"),
+        "SITE_URL= # mm:from=SITE.URL\n",
+    )?;
+    std::fs::write(
+        checkout.join("mail/.env.example"),
+        "MAIL_SCHEME= # mm:from=MAIL.SCHEME\n",
+    )?;
+    std::fs::write(
+        checkout.join(".config/mm.yaml"),
+        format!(
+            "\
+schema-version: 1
+default-environment: production
+project:
+  id: 019c527b-6242-7b43-bfd4-bd60e27c1de7
+  name: shop
+target: local
+runtime:
+  driver: docker-compose
+stacks:
+  app:
+    files: [compose.yaml]
+modules:
+  web:
+    path: web
+    services:
+      web: {{stack: app, placement: app-1}}
+    env:
+      template: .env.example
+  mail:
+    path: mail
+    services:
+      mail: {{stack: app, placement: {mail_on}}}
+    env:
+      template: .env.example
+targets:
+  cluster:
+    nodes:
+      - {{name: app-1, host: 203.0.113.11}}
+      - {{name: app-2, host: 203.0.113.12}}
+environments:
+  production:
+    target: cluster
+"
+        ),
+    )?;
+    Ok(())
+}
+
+fn prepare(key: &str, stage: uuid::Uuid, sealed: Option<String>) -> ValueStage {
+    ValueStage {
+        stage,
+        step: StageStep::Prepare {
+            changes: vec![ValueChange {
+                key: key.to_owned(),
+                kind: ValueKind::Variable,
+                action: StagedAction::Set {
+                    revision: "r1".to_owned(),
+                },
+            }],
+            sealed,
+        },
+    }
+}
+
+#[tokio::test]
+async fn a_node_keeps_a_variable_read_on_another_node_until_it_runs_such_a_service() -> TestResult {
+    use mm::app::ValueSealer;
+    use mm::app::ports::RemoteUseCases;
+    let directory = temp_dirs::tempdir()?;
+    let checkout = directory.path().join("checkouts/1");
+    write_shop(&checkout, "app-2")?;
+    let document = mm::adapters::config::ConfigLoader.load_from(&checkout)?;
+    let scope = RemoteScope {
+        project_id: document.config.project.id,
+        environment: "production".to_owned(),
+        target: "cluster".to_owned(),
+        target_fingerprint: "b".repeat(64),
+        runtime: RuntimeKind::DockerCompose,
+        node: Some("app-1".to_owned()),
+    };
+    let host = mm::composition::DaemonUseCaseAdapter::new(directory.path().join("mm-home"));
+    let context = host_context(scope, &checkout);
+    let recipient = host.secret_recipient(&context).await?;
+    let mail_listed = |values: &NodeValues| {
+        values
+            .values
+            .iter()
+            .find(|value| value.key == "MAIL.SCHEME")
+            .map(|value| value.staged.as_ref().map(|staged| staged.revision.clone()))
+    };
+    assert_eq!(mail_listed(&host.host_values(&context).await?), None);
+
+    let refused = host
+        .stage_values(
+            &context,
+            prepare("NOBODY.READS", uuid::Uuid::new_v4(), None),
+        )
+        .await
+        .err()
+        .ok_or("a node staged a variable no service reads")?
+        .to_string();
+    assert!(
+        refused.contains("'NOBODY.READS' is not a variable 'production' lets you set"),
+        "{refused}"
+    );
+
+    let stage = uuid::Uuid::new_v4();
+    let sealed = AgeValueSealer.seal(
+        &recipient,
+        &StagedPayload {
+            project_id: document.config.project.id,
+            environment: "production".to_owned(),
+            stage,
+            values: vec![StagedPayloadValue {
+                key: "MAIL.SCHEME".to_owned(),
+                kind: ValueKind::Variable,
+                revision: "r1".to_owned(),
+                value: Zeroizing::new("smtps".to_owned()),
+            }],
+        },
+    )?;
+    host.stage_values(&context, prepare("MAIL.SCHEME", stage, Some(sealed)))
+        .await?;
+    host.stage_values(
+        &context,
+        ValueStage {
+            stage,
+            step: StageStep::Commit,
+        },
+    )
+    .await?;
+    assert_eq!(
+        mail_listed(&host.host_values(&context).await?),
+        None,
+        "app-1 runs no service that reads it"
+    );
+    assert!(host.staged_plan(&context).await?.is_empty());
+
+    write_shop(&checkout, "app-1")?;
+    assert_eq!(
+        mail_listed(&host.host_values(&context).await?),
+        Some(Some("r1".to_owned())),
+        "once app-1 runs mail, its next deployment reads the value"
+    );
+    let planned = host.staged_plan(&context).await?;
+    assert_eq!(planned.len(), 1);
+    assert_eq!(planned[0].key, "MAIL.SCHEME");
+    assert_eq!(planned[0].services, ["mail"]);
     Ok(())
 }

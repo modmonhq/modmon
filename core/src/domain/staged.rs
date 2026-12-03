@@ -511,13 +511,12 @@ impl RemoteValues {
         let staged = self
             .nodes
             .iter()
-            .map(|node| {
+            .filter_map(|node| {
                 node.values
                     .iter()
                     .find(|value| value.kind == kind && value.key == key)
-                    .and_then(|value| value.staged.as_ref())
-                    .map(|staged| staged.revision.as_str())
             })
+            .map(|value| value.staged.as_ref().map(|staged| staged.revision.as_str()))
             .collect::<BTreeSet<_>>();
         staged.len() > 1
     }

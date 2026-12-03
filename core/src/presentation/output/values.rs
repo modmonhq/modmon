@@ -225,6 +225,14 @@ pub(crate) fn write_stage_report(
         )
         .map_err(output_error)?;
     }
+    if !report.skipped.is_empty() {
+        writeln!(
+            writer,
+            "Not staged on {}: no service there reads it, and their mmd keeps only what its services read. Upgrade them with `mm target setup plan --upgrade`, or set it again once a deployment places such a service there",
+            terminal_safe(&report.skipped.join(", "))
+        )
+        .map_err(output_error)?;
+    }
     let pending = report
         .changes
         .iter()
@@ -254,8 +262,16 @@ pub fn stage_summary(report: &crate::app::StageReport) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ");
+    let skipped = if report.skipped.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; not on {}, where no service reads it",
+            report.skipped.join(", ")
+        )
+    };
     format!(
-        "Staged {keys} on {}; a deployment makes it live",
+        "Staged {keys} on {}{skipped}; a deployment makes it live",
         report.nodes.join(", ")
     )
 }
