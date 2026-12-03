@@ -1,3 +1,5 @@
+const REMOVE_ORPHANS: &str = "--remove-orphans";
+
 #[async_trait]
 impl LocalDeploymentRuntime for DockerComposeRuntime {
     async fn preflight(
@@ -297,11 +299,11 @@ impl LocalDeploymentRuntime for DockerComposeRuntime {
     }
 
     async fn apply(&self, target: &RuntimeTarget) -> Result<(), MmError> {
-        self.up(target, true, &[], &BTreeMap::new()).await
+        self.up(target, &[REMOVE_ORPHANS], &[], &BTreeMap::new()).await
     }
 
     async fn apply_keeping_other_services(&self, target: &RuntimeTarget) -> Result<(), MmError> {
-        self.up(target, false, &[], &BTreeMap::new()).await
+        self.up(target, &[], &[], &BTreeMap::new()).await
     }
 
     async fn apply_services(
@@ -310,7 +312,7 @@ impl LocalDeploymentRuntime for DockerComposeRuntime {
         services: &[String],
         counts: &BTreeMap<String, u32>,
     ) -> Result<(), MmError> {
-        self.up(target, false, services, counts).await
+        self.up(target, &[], services, counts).await
     }
 
     async fn apply_scaled(
@@ -319,7 +321,7 @@ impl LocalDeploymentRuntime for DockerComposeRuntime {
         counts: &BTreeMap<String, u32>,
         keep_others: bool,
     ) -> Result<(), MmError> {
-        self.up(target, !keep_others, &[], counts).await
+        self.up(target, if keep_others { &[] } else { &[REMOVE_ORPHANS] }, &[], counts).await
     }
 
     async fn scale_service(
@@ -379,6 +381,15 @@ impl LocalDeploymentRuntime for DockerComposeRuntime {
             project_limit(target, ComposeOrder::Dependencies, DOCKER_FLOOR),
         )
         .await
+    }
+
+    async fn recreate_services(
+        &self,
+        target: &RuntimeTarget,
+        services: &[String],
+        counts: &BTreeMap<String, u32>,
+    ) -> Result<(), MmError> {
+        self.up(target, &["--force-recreate"], services, counts).await
     }
 
     async fn start_beside(
@@ -450,13 +461,13 @@ impl LocalDeploymentRuntime for DockerComposeRuntime {
 impl DockerComposeRuntime {
     /// `compose up` for the target's project (only `only` and none of what
     /// they depend on, when it names any), with `counts[service]`
-    /// containers of each service `counts` names. Without
-    /// `remove_orphans`, containers of services the files no longer list
-    /// keep running.
+    /// containers of each service `counts` names, and `flags` such as
+    /// `--remove-orphans`. Without it, containers of services the files no
+    /// longer list keep running.
     async fn up(
         &self,
         target: &RuntimeTarget,
-        remove_orphans: bool,
+        flags: &[&str],
         only: &[String],
         counts: &BTreeMap<String, u32>,
     ) -> Result<(), MmError> {
@@ -467,9 +478,7 @@ impl DockerComposeRuntime {
         )?;
         let mut args = self.compose_args(target)?;
         args.extend(["up".to_owned(), "-d".to_owned()]);
-        if remove_orphans {
-            args.push("--remove-orphans".to_owned());
-        }
+        args.extend(flags.iter().map(|flag| (*flag).to_owned()));
         // Compose refuses a count for a service it was not asked to start.
         for (service, count) in counts
             .iter()
