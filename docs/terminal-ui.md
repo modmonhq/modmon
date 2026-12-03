@@ -169,6 +169,7 @@ or use the action's key directly.
 | `l` | Logs          | Every container             | That container |
 | `x` | Run a command | Its first running container | That container |
 | `r` | Restart       | Every container             | That container |
+| `R` | Recreate      | Every container             | Not available  |
 | `v` | Variables     | The service's variables     | The same       |
 
 ### Optional units
@@ -263,6 +264,15 @@ volumes stay as deployed; to pick up a changed variable or image, press `u` to
 deploy instead. On a remote environment it needs the `operate` level; on a
 cluster a service restarts on one node at a time, as
 [`mm service restart`](./runtime-observability.md#restart-a-service) does.
+
+### Recreate
+
+`R` asks first, then replaces every container of the service with a new one
+from the deployed configuration, as
+[`mm service recreate`](./runtime-observability.md#recreate-a-service) does.
+Volumes are kept and nothing is deployed. Use it when a restart does not
+bring a container back. It acts on the whole service, so select the
+service's row, not one of its containers.
 
 ## Change the configuration
 
@@ -378,6 +388,7 @@ are, your [access](./remote-access.md), and the deployed commit.
 | `u`           | Reviews and applies a deploy of your current commit: see [Deploy and roll back](#deploy-and-roll-back)            |
 | `b`           | Reviews and applies a rollback, as `mm deploy rollback` does                                                       |
 | Restart       | Available with `operate` access; on a cluster one node at a time, each healthy before the next                     |
+| Recreate      | As restart                                                                                                         |
 | Stop          | Not available. Stop the stack on the host                                                                          |
 | Variables     | What the hosts hold for each secret and variable, per host. `enter` sets one on every host (hidden input for a secret), `x` stages its removal, `X` drops what is staged; a deployment makes it live. Needs `secrets` access: see [Change an environment's variable](./how-to/change-a-variable.md) |
 

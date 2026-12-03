@@ -494,6 +494,7 @@ fn action_lines(model: &Model, target: &ServiceTarget) -> Vec<Line<'static>> {
         ("l", "logs", ServiceAction::Logs),
         ("x", "run a command", ServiceAction::Run),
         ("r", "restart", ServiceAction::Restart),
+        ("R", "recreate", ServiceAction::Recreate),
         ("v", "variables", ServiceAction::Variables),
     ] {
         let available = model.action_unavailable(action, target).is_none();

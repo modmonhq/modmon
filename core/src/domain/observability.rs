@@ -318,6 +318,64 @@ pub struct RestartRequest {
     pub approval: ApprovalContext,
 }
 
+/// What `mm service restart` and `mm service recreate` do to a service's
+/// containers: restart the same ones, or replace them with new ones from
+/// the deployed configuration. Both keep volumes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceRenewal {
+    Restart,
+    Recreate,
+}
+
+impl ServiceRenewal {
+    #[must_use]
+    pub const fn verb(self) -> &'static str {
+        match self {
+            Self::Restart => "restart",
+            Self::Recreate => "recreate",
+        }
+    }
+
+    #[must_use]
+    pub const fn done(self) -> &'static str {
+        match self {
+            Self::Restart => "restarted",
+            Self::Recreate => "recreated",
+        }
+    }
+
+    /// The verb's present participle at the start of a sentence.
+    #[must_use]
+    pub const fn doing_title(self) -> &'static str {
+        match self {
+            Self::Restart => "Restarting",
+            Self::Recreate => "Recreating",
+        }
+    }
+
+    /// `done` at the start of a sentence.
+    #[must_use]
+    pub const fn done_title(self) -> &'static str {
+        match self {
+            Self::Restart => "Restarted",
+            Self::Recreate => "Recreated",
+        }
+    }
+
+    /// A recreate replaces every container of the service at once, so it
+    /// names no single container.
+    pub fn check(self, request: &RestartRequest) -> Result<(), String> {
+        validate_selector(&request.selector)?;
+        match (self, &request.selector.container) {
+            (Self::Recreate, Some(_)) => Err(format!(
+                "a recreate replaces every container of service '{}' and takes no container; run `mm service recreate {}`",
+                request.selector.service, request.selector.service
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RestartOutcome {
     pub runtime: RuntimeKind,

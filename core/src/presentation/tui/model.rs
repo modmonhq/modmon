@@ -517,14 +517,21 @@ impl Model {
         action: ServiceAction,
         target: &ServiceTarget,
     ) -> Option<String> {
+        if action == ServiceAction::Recreate && target.container.is_some() {
+            return Some(format!(
+                "Recreate replaces every container of {}; select the service's row.",
+                target.service
+            ));
+        }
         let remote = self.remote()?;
         match action {
             ServiceAction::Logs | ServiceAction::Variables => None,
-            ServiceAction::Restart => {
+            ServiceAction::Restart | ServiceAction::Recreate => {
                 let level = self.access.identity.as_ref()?.access.as_ref()?.level;
                 (level < crate::domain::host_policy::AccessLevel::Operate).then(|| {
                     format!(
-                        "Restarting needs operate on '{}'; the host grants you {} on '{remote}'. Ask for level: operate in the users file.",
+                        "{} needs operate on '{}'; the host grants you {} on '{remote}'. Ask for level: operate in the users file.",
+                        if action == ServiceAction::Restart { "Restarting" } else { "Recreating" },
                         self.snapshot.environment,
                         level.as_str()
                     )

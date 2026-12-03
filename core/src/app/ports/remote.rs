@@ -15,6 +15,9 @@ use crate::domain::users::AccessChange;
 use crate::domain::workspace::WorkspaceSnapshot;
 
 use super::remote_context::RemoteRequestContext;
+#[path = "remote_support.rs"]
+mod support;
+use support::{no_recreate, no_store, no_values};
 
 #[async_trait]
 pub trait RemoteUseCases: Send + Sync {
@@ -344,6 +347,15 @@ pub trait RemoteUseCases: Send + Sync {
         Err(MmError::Environment {
             message: "this daemon does not restart services".to_owned(),
         })
+    }
+
+    /// `restart`, with new containers from the deployed configuration.
+    async fn recreate(
+        &self,
+        _context: &RemoteRequestContext,
+        _request: RestartRequest,
+    ) -> Result<RestartOutcome, MmError> {
+        Err(no_recreate())
     }
 
     /// `restart` for the node itself: the environment of `scope` deployed
@@ -692,6 +704,15 @@ pub trait RemoteTransport: Send + Sync {
         })
     }
 
+    /// `restart`, with new containers from the deployed configuration.
+    async fn recreate(
+        &self,
+        _scope: RemoteScope,
+        _request: RestartRequest,
+    ) -> Result<RestartOutcome, MmError> {
+        Err(no_recreate())
+    }
+
     /// Runs a declared job on the host.
     async fn run_job(
         &self,
@@ -774,16 +795,4 @@ pub trait RemoteTransport: Send + Sync {
         port: u16,
         local: tokio::net::TcpStream,
     ) -> Result<crate::domain::forward::ForwardTotals, MmError>;
-}
-
-fn no_store() -> MmError {
-    MmError::Target {
-        message: "this host runs no member of a managed secret store".to_owned(),
-    }
-}
-
-fn no_values() -> MmError {
-    MmError::Environment {
-        message: "this connection cannot read or stage secrets and variables".to_owned(),
-    }
 }

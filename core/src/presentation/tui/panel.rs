@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::presentation::tui::model::{Confirm, Model, Notice, Tab};
+use crate::presentation::tui::model::{Model, Notice, Tab};
 use crate::presentation::tui::ops::ServiceTarget;
 use crate::presentation::tui::update::Action;
 
@@ -239,6 +239,7 @@ pub enum ServiceAction {
     Logs,
     Run,
     Restart,
+    Recreate,
     Variables,
 }
 
@@ -292,6 +293,12 @@ pub(super) fn menu_for_selection(model: &Model) -> Option<ServiceMenu> {
             ServiceAction::Restart,
         ),
         (
+            'R',
+            "Recreate",
+            "new containers from the deployed configuration".to_owned(),
+            ServiceAction::Recreate,
+        ),
+        (
             'v',
             "Variables",
             "what the service reads, and from where".to_owned(),
@@ -337,7 +344,11 @@ pub(super) fn start(model: &mut Model, action: ServiceAction, target: ServiceTar
             Action::None
         }
         ServiceAction::Restart => {
-            model.confirm = Some(restart_confirmation(model, target));
+            model.confirm = Some(super::renewal::restart_confirmation(model, target));
+            Action::None
+        }
+        ServiceAction::Recreate => {
+            model.confirm = Some(super::renewal::recreate_confirmation(target));
             Action::None
         }
         ServiceAction::Variables => {
@@ -354,33 +365,6 @@ pub(super) fn start(model: &mut Model, action: ServiceAction, target: ServiceTar
             }
             Action::None
         }
-    }
-}
-
-fn restart_confirmation(model: &Model, target: ServiceTarget) -> Confirm {
-    let scope = if target.container.is_some() {
-        format!("Restarts the container {}.", target.label)
-    } else {
-        let containers = model
-            .services()
-            .iter()
-            .find(|service| service.stack == target.stack && service.name == target.service)
-            .map_or(0, |service| super::service_nodes::current(service).count());
-        match containers {
-            0 | 1 => format!("Restarts the container of {}.", target.service),
-            count => format!("Restarts all {count} containers of {}.", target.service),
-        }
-    };
-    Confirm {
-        title: format!("Restart {}?", target.label),
-        lines: vec![
-            scope,
-            "Requests in flight are dropped.".to_owned(),
-            "The image, configuration, and volumes stay as deployed.".to_owned(),
-        ],
-        accept: "restart",
-        destructive: true,
-        action: Action::Restart(target),
     }
 }
 

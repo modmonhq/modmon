@@ -410,7 +410,7 @@ impl RemoteDaemon {
             RemoteMethod::Cancel { operation } => {
                 self.cancel(writer, context, operation.as_deref(), timeout).await
             }
-            method @ (RemoteMethod::Restart(_) | RemoteMethod::RunJob(_)) => {
+            method @ (RemoteMethod::Restart(_) | RemoteMethod::Recreate(_) | RemoteMethod::RunJob(_)) => {
                 self.operate(writer, context, method, pass.as_ref(), timeout).await
             }
             method @ (RemoteMethod::SecretRecipient

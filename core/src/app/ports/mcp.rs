@@ -157,23 +157,24 @@ pub trait McpUseCases: Send + Sync {
         })
     }
 
-    /// What restarting `service` touches, with its `plan_hash`.
+    /// What restarting or recreating `service` touches, with its
+    /// `plan_hash`.
     async fn plan_service_restart(
         &self,
         _context: &McpRequestContext,
-        _service: &str,
+        _service: (&str, crate::domain::observability::ServiceRenewal),
     ) -> Result<crate::domain::mcp::McpServiceRestartPlan, MmError> {
         Err(MmError::Environment {
             message: "this server cannot restart services".to_owned(),
         })
     }
 
-    /// Restarts `service` as `mm service restart` does, when its plan is
-    /// still `plan_hash`.
+    /// Restarts or recreates `service` as `mm service restart` and
+    /// `recreate` do, when its plan is still `plan_hash`.
     async fn apply_service_restart(
         &self,
         _context: &McpRequestContext,
-        _service: &str,
+        _service: (&str, crate::domain::observability::ServiceRenewal),
         _plan_hash: &str,
     ) -> Result<crate::domain::observability::RestartOutcome, MmError> {
         Err(MmError::Environment {

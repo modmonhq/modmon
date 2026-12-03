@@ -292,6 +292,54 @@ it did not reach. Each restart is in the host's audit log with who asked.
 To restart one container of a service, select it in the
 [terminal UI](./terminal-ui.md#act-on-a-service-or-a-container).
 
+## Recreate a service
+
+A restart keeps the same containers. When a container is broken in a way a
+restart does not fix and a deployment does not see, because the service's
+configuration did not change, replace it:
+
+```sh
+mm service recreate api
+```
+
+```text
+Recreated api (1 container); it is healthy.
+```
+
+This removes every container of the service and starts new ones from what
+the environment's last deployment on the host gave the service: the same
+Compose files, image, variables, and secrets. Nothing is deployed, and the
+services it depends on are left alone. Named volumes are kept; an anonymous
+volume (a `volumes:` entry with no name) starts empty in the new container.
+Requests in flight are dropped, as with a restart. mm then waits until the
+new containers pass their health checks, as long as a deployment would.
+
+Examples of what a recreate fixes: a container whose security profile is no
+longer loaded on the host, a stale bind mount, or a container the runtime
+refuses to start again.
+
+A recreate needs a finished deployment of the environment on the host, and
+refuses to run when a secret or variable changed since then: deploy the
+change with `mm deploy plan` instead. It names the whole service; to act on
+one container, restart it. While a deployment of the environment runs, a
+recreate waits for its turn on the host, as a restart does.
+
+On a remote target, recreating needs the `operate` level, as restarting does.
+On a cluster target the service is recreated on one node at a time, in the
+order the target lists its nodes, each node's new containers healthy before
+the next node starts. A node that runs none of an autoscaled service is left
+out. When a node fails, the recreate stops there and the error names the
+nodes recreated before it and the nodes it did not reach. Each recreate is in
+the host's audit log with who asked.
+
+Docker Compose recreates with `compose up --force-recreate --no-deps`.
+`podman-compose` also recreates what a service depends on when it is given
+`--force-recreate`, so on Podman mm stops and removes the service's
+containers itself and has Compose start new ones.
+
+A host on mm 0.1.4 or older cannot recreate. The command stops at that host
+and says to upgrade it with `mm target setup plan --upgrade`.
+
 ## Runtime and remote support
 
 Docker Compose and Podman Compose support logs and exec.

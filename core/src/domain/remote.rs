@@ -239,6 +239,10 @@ pub enum RemoteMethod {
     /// them, and waits until they are healthy again. What is deployed
     /// does not change.
     Restart(RestartRequest),
+    /// Replaces the containers of a service this host runs with new ones
+    /// from the deployed configuration, as its last deployment ran them,
+    /// and waits until they are healthy. Volumes stay.
+    Recreate(RestartRequest),
     /// Runs one job the deployed configuration declares, in a fresh
     /// container of its service's image.
     RunJob(JobRunRequest),

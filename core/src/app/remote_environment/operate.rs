@@ -8,7 +8,7 @@ use futures_util::future::join_all;
 
 use super::{RemoteEnvironment, RemoteNode, in_node};
 use crate::domain::error::MmError;
-use crate::domain::observability::{RestartOutcome, RestartRequest};
+use crate::domain::observability::{RestartOutcome, RestartRequest, ServiceRenewal};
 use crate::domain::scheduler::{JobRun, JobRunRequest, JobRunsRequest, MAX_LISTED_RUNS};
 
 impl RemoteEnvironment {
@@ -19,9 +19,21 @@ impl RemoteEnvironment {
     /// fails stops the restart; the error says which nodes were restarted
     /// and which were not touched.
     pub async fn restart(&self, request: RestartRequest) -> Result<RestartOutcome, MmError> {
+        self.renew(request, ServiceRenewal::Restart).await
+    }
+
+    /// `restart`, with new containers from the deployed configuration.
+    pub async fn recreate(&self, request: RestartRequest) -> Result<RestartOutcome, MmError> {
+        self.renew(request, ServiceRenewal::Recreate).await
+    }
+
+    async fn renew(
+        &self,
+        request: RestartRequest,
+        renewal: ServiceRenewal,
+    ) -> Result<RestartOutcome, MmError> {
         if !self.is_cluster() {
-            let node = self.first();
-            return node.connect()?.restart(node.scope.clone(), request).await;
+            return renew_on(self.first(), request, renewal).await;
         }
         let service = request.selector.service.clone();
         let nodes = match &request.selector.container {
@@ -39,22 +51,18 @@ impl RemoteEnvironment {
         if nodes.is_empty() {
             self.node_running(&service)?;
         }
-        let mut restarted: Option<RestartOutcome> = None;
+        let mut renewed: Option<RestartOutcome> = None;
         for (index, node) in nodes.iter().enumerate() {
             let name = self.name_of(node).to_owned();
-            let answer = match node.connect() {
-                Ok(transport) => transport.restart(node.scope.clone(), request.clone()).await,
-                Err(error) => Err(error),
-            };
-            let outcome = match answer {
+            let outcome = match renew_on(node, request.clone(), renewal).await {
                 Ok(outcome) => outcome,
                 Err(error) => {
-                    let done = restarted.map(|done| done.nodes).unwrap_or_default();
+                    let done = renewed.map(|done| done.nodes).unwrap_or_default();
                     let untouched = nodes[index + 1..]
                         .iter()
                         .map(|node| self.name_of(node).to_owned())
                         .collect::<Vec<_>>();
-                    return Err(stopped_restart(&name, error, &done, &untouched));
+                    return Err(stopped_restart(&name, error, (&done, &untouched), renewal));
                 }
             };
             // A node of a scaled service's placement may run none of it.
@@ -63,7 +71,7 @@ impl RemoteEnvironment {
             } else {
                 vec![name]
             };
-            restarted = Some(match restarted {
+            renewed = Some(match renewed {
                 None => RestartOutcome { nodes, ..outcome },
                 Some(mut done) => {
                     done.containers.extend(outcome.containers);
@@ -72,8 +80,8 @@ impl RemoteEnvironment {
                 }
             });
         }
-        let mut outcome = restarted.ok_or_else(|| MmError::State {
-            message: format!("no node restarted service '{service}'"),
+        let mut outcome = renewed.ok_or_else(|| MmError::State {
+            message: format!("no node {} service '{service}'", renewal.done()),
         })?;
         outcome.rolling = outcome.nodes.len() > 1;
         Ok(outcome)
@@ -203,19 +211,41 @@ impl RemoteEnvironment {
     }
 }
 
+async fn renew_on(
+    node: &RemoteNode,
+    request: RestartRequest,
+    renewal: ServiceRenewal,
+) -> Result<RestartOutcome, MmError> {
+    let transport = node.connect()?;
+    match renewal {
+        ServiceRenewal::Restart => transport.restart(node.scope.clone(), request).await,
+        ServiceRenewal::Recreate => transport.recreate(node.scope.clone(), request).await,
+    }
+}
+
 /// A rolling restart that stopped at `node`: what failed, which nodes were
 /// restarted before it, and which it did not reach. The node's own kind of
 /// error stays: a node that refuses the restart is a refusal (MM_SECURITY).
-fn stopped_restart(node: &str, error: MmError, done: &[String], untouched: &[String]) -> MmError {
+fn stopped_restart(
+    node: &str,
+    error: MmError,
+    (done, untouched): (&[String], &[String]),
+    renewal: ServiceRenewal,
+) -> MmError {
     let mut tail = String::new();
     if !done.is_empty() {
         tail.push_str(&format!(
-            ". Restarted and healthy before it: {}",
+            ". {} and healthy before it: {}",
+            renewal.done_title(),
             done.join(", ")
         ));
     }
     if !untouched.is_empty() {
-        tail.push_str(&format!(". Not restarted: {}", untouched.join(", ")));
+        tail.push_str(&format!(
+            ". Not {}: {}",
+            renewal.done(),
+            untouched.join(", ")
+        ));
     }
     let said = |text: &str| format!("node '{node}': {text}{tail}");
     let shown = error.to_string();

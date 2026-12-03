@@ -2250,12 +2250,13 @@ Inspect and operate deployed services
 Usage: service <COMMAND>
 
 Commands:
-  status   Show desired and observed state, optionally for one service
-  logs     Read a service's log, or every service's, from all its containers in the order the lines were written
-  exec     Execute an exact argv vector; no shell is implied
-  shell    Open an explicitly approved high-risk shell
-  restart  Restart one service through runtime policy
-  help     Print this message or the help of the given subcommand(s)
+  status    Show desired and observed state, optionally for one service
+  logs      Read a service's log, or every service's, from all its containers in the order the lines were written
+  exec      Execute an exact argv vector; no shell is implied
+  shell     Open an explicitly approved high-risk shell
+  restart   Restart one service through runtime policy
+  recreate  Replace a service's containers with new ones from the deployed configuration, without a deployment. Volumes are kept
+  help      Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -2426,6 +2427,22 @@ Options:
 Restart one service through runtime policy
 
 Usage: restart <SERVICE>
+
+Arguments:
+  <SERVICE>
+
+
+Options:
+  -h, --help
+          Print help
+```
+
+### `mm service recreate`
+
+```text
+Replace a service's containers with new ones from the deployed configuration, without a deployment. Volumes are kept
+
+Usage: recreate <SERVICE>
 
 Arguments:
   <SERVICE>

@@ -1964,6 +1964,9 @@ _mm() {
             mm__subcmd__help__subcmd__service,logs)
                 cmd="mm__subcmd__help__subcmd__service__subcmd__logs"
                 ;;
+            mm__subcmd__help__subcmd__service,recreate)
+                cmd="mm__subcmd__help__subcmd__service__subcmd__recreate"
+                ;;
             mm__subcmd__help__subcmd__service,restart)
                 cmd="mm__subcmd__help__subcmd__service__subcmd__restart"
                 ;;
@@ -2591,6 +2594,9 @@ _mm() {
             mm__subcmd__service,logs)
                 cmd="mm__subcmd__service__subcmd__logs"
                 ;;
+            mm__subcmd__service,recreate)
+                cmd="mm__subcmd__service__subcmd__recreate"
+                ;;
             mm__subcmd__service,restart)
                 cmd="mm__subcmd__service__subcmd__restart"
                 ;;
@@ -2608,6 +2614,9 @@ _mm() {
                 ;;
             mm__subcmd__service__subcmd__help,logs)
                 cmd="mm__subcmd__service__subcmd__help__subcmd__logs"
+                ;;
+            mm__subcmd__service__subcmd__help,recreate)
+                cmd="mm__subcmd__service__subcmd__help__subcmd__recreate"
                 ;;
             mm__subcmd__service__subcmd__help,restart)
                 cmd="mm__subcmd__service__subcmd__help__subcmd__restart"
@@ -16699,7 +16708,7 @@ _mm() {
             return 0
             ;;
         mm__subcmd__help__subcmd__service)
-            opts="status logs exec shell restart"
+            opts="status logs exec shell restart recreate"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -16727,6 +16736,20 @@ _mm() {
             return 0
             ;;
         mm__subcmd__help__subcmd__service__subcmd__logs)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mm__subcmd__help__subcmd__service__subcmd__recreate)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -21671,7 +21694,7 @@ _mm() {
             return 0
             ;;
         mm__subcmd__service)
-            opts="-e -h -V --root --environment --runtime --target --mm-home --output --help --version status logs exec shell restart help"
+            opts="-e -h -V --root --environment --runtime --target --mm-home --output --help --version status logs exec shell restart recreate help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -21779,7 +21802,7 @@ _mm() {
             return 0
             ;;
         mm__subcmd__service__subcmd__help)
-            opts="status logs exec shell restart help"
+            opts="status logs exec shell restart recreate help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -21821,6 +21844,20 @@ _mm() {
             return 0
             ;;
         mm__subcmd__service__subcmd__help__subcmd__logs)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mm__subcmd__service__subcmd__help__subcmd__recreate)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -21915,6 +21952,48 @@ _mm() {
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
+                --root)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --environment)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                -e)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --runtime)
+                    COMPREPLY=($(compgen -W "podman-compose docker-compose" -- "${cur}"))
+                    return 0
+                    ;;
+                --target)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --mm-home)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --output)
+                    COMPREPLY=($(compgen -W "human json" -- "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mm__subcmd__service__subcmd__recreate)
+            opts="-e -h -V --root --environment --runtime --target --mm-home --output --help --version"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
                 --root)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0

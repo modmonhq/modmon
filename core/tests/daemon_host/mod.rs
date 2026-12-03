@@ -298,6 +298,27 @@ impl RemoteUseCases for UseCases {
         })
     }
 
+    async fn recreate(
+        &self,
+        context: &RemoteRequestContext,
+        request: RestartRequest,
+    ) -> Result<RestartOutcome, MmError> {
+        self.0.finished.fetch_add(1, Ordering::SeqCst);
+        Ok(RestartOutcome {
+            runtime: context.scope.runtime,
+            identity: mm::domain::runtime::ServiceIdentity {
+                project_id: context.scope.project_id,
+                environment: context.scope.environment.clone(),
+                stack: "app".to_owned(),
+                module: Some("api".to_owned()),
+                service: request.selector.service,
+            },
+            containers: vec![format!("{}-recreated", request.approval.principal)],
+            rolling: false,
+            nodes: Vec::new(),
+        })
+    }
+
     async fn run_job(
         &self,
         context: &RemoteRequestContext,

@@ -1,6 +1,9 @@
 use mm::domain::mcp::{McpSelectedScope, McpServiceRestartPlan};
+use mm::domain::observability::ServiceRenewal;
 use mm::domain::runtime::RuntimeKind;
 use mm::domain::workspace::WorkspaceSnapshot;
+
+const RESTART: ServiceRenewal = ServiceRenewal::Restart;
 
 fn scope() -> McpSelectedScope {
     McpSelectedScope {
@@ -71,7 +74,8 @@ fn a_restart_plan_names_the_service_its_containers_and_nodes()
         container("shop-uat-app-api-1", "id-1"),
         replaced,
     ];
-    let plan = McpServiceRestartPlan::of(&scope(), true, &snapshot(&containers)?, "api")?;
+    let plan =
+        McpServiceRestartPlan::of(&scope(), true, &snapshot(&containers)?, ("api", RESTART))?;
     assert_eq!(plan.service, "api");
     assert_eq!(plan.stack, "app");
     assert_eq!(plan.module.as_deref(), Some("shop"));
@@ -84,13 +88,15 @@ fn a_restart_plan_names_the_service_its_containers_and_nodes()
     assert_eq!(plan.nodes, ["one", "two"]);
     assert_eq!(plan.plan_hash.len(), 64);
 
-    let again = McpServiceRestartPlan::of(&scope(), true, &snapshot(&containers)?, "api")?;
+    let again =
+        McpServiceRestartPlan::of(&scope(), true, &snapshot(&containers)?, ("api", RESTART))?;
     assert_eq!(again.plan_hash, plan.plan_hash);
     let recreated = [
         container("shop-uat-app-api-2", "id-2"),
         container("shop-uat-app-api-1", "id-3"),
     ];
-    let changed = McpServiceRestartPlan::of(&scope(), true, &snapshot(&recreated)?, "api")?;
+    let changed =
+        McpServiceRestartPlan::of(&scope(), true, &snapshot(&recreated)?, ("api", RESTART))?;
     assert_ne!(changed.plan_hash, plan.plan_hash);
     Ok(())
 }
@@ -99,7 +105,7 @@ fn a_restart_plan_names_the_service_its_containers_and_nodes()
 fn an_unknown_or_stopped_service_is_refused_with_what_to_name()
 -> Result<(), Box<dyn std::error::Error>> {
     let snapshot = snapshot(&[container("shop-uat-app-api-1", "id-1")])?;
-    let unknown = McpServiceRestartPlan::of(&scope(), false, &snapshot, "web")
+    let unknown = McpServiceRestartPlan::of(&scope(), false, &snapshot, ("web", RESTART))
         .err()
         .ok_or("an unknown service was planned")?;
     assert_eq!(unknown.code(), "MM_ENVIRONMENT");
@@ -108,7 +114,7 @@ fn an_unknown_or_stopped_service_is_refused_with_what_to_name()
         message.contains("service 'web' is not in environment 'uat'; name one of: api, worker"),
         "{message}"
     );
-    let stopped = McpServiceRestartPlan::of(&scope(), false, &snapshot, "worker")
+    let stopped = McpServiceRestartPlan::of(&scope(), false, &snapshot, ("worker", RESTART))
         .err()
         .ok_or("a service without containers was planned")?;
     let message = stopped.agent_message();
@@ -116,5 +122,29 @@ fn an_unknown_or_stopped_service_is_refused_with_what_to_name()
         message.contains("runs no container") && message.contains("mm_deploy_plan"),
         "{message}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_recreate_plan_covers_what_a_restart_plan_does_and_is_never_one()
+-> Result<(), Box<dyn std::error::Error>> {
+    let containers = [container("shop-uat-app-api-1", "id-1")];
+    let snapshot = snapshot(&containers)?;
+    let restart = McpServiceRestartPlan::of(&scope(), true, &snapshot, ("api", RESTART))?;
+    let recreate =
+        McpServiceRestartPlan::of(&scope(), true, &snapshot, ("api", ServiceRenewal::Recreate))?;
+    assert_eq!(recreate.containers, restart.containers);
+    assert_eq!(recreate.nodes, restart.nodes);
+    assert_ne!(recreate.plan_hash, restart.plan_hash);
+    let stopped = McpServiceRestartPlan::of(
+        &scope(),
+        true,
+        &snapshot,
+        ("worker", ServiceRenewal::Recreate),
+    )
+    .err()
+    .ok_or("a service without containers was planned")?;
+    let message = stopped.agent_message();
+    assert!(message.contains("nothing to recreate"), "{message}");
     Ok(())
 }

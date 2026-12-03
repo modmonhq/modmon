@@ -1106,6 +1106,43 @@ async fn a_container_the_node_adds_is_made_from_what_the_deployment_ran()
 }
 
 #[tokio::test]
+async fn a_recreate_starts_the_service_from_what_the_deployment_ran()
+-> Result<(), Box<dyn std::error::Error>> {
+    use mm::app::StackStep;
+    let fixture = Fixture::on_node("app-1")?;
+    write_scaled_project(&fixture.project)?;
+    assert_valid(&fixture.project)?;
+    fixture.create_scaled_secret().await?;
+    let plan = fixture.service.plan(&fixture.selection).await?;
+    let (service, selection) = (&fixture.service, &fixture.selection);
+    service.begin_rollout(selection, &plan.plan_hash).await?;
+    service
+        .roll_stack(selection, &plan.plan_hash, "app", StackStep::Apply)
+        .await?;
+    service.finish_rollout(selection, &plan.plan_hash).await?;
+    let applied = fixture.runtime.scaled_calls()?;
+    let [apply] = applied.as_slice() else {
+        return Err(format!("one scaled apply: {applied:?}").into());
+    };
+
+    let outcome = service.recreate_service(selection, ("app", "web")).await?;
+    assert_eq!(outcome.identity.service, "web");
+    let calls = fixture.runtime.scaled_calls()?;
+    let recreated = calls.last().ok_or("a recreate call")?;
+    assert_eq!(recreated.call, "recreate:web");
+    assert_eq!(recreated.counts.get("web"), apply.counts.get("web"));
+    assert_eq!(recreated.files, apply.files);
+    assert_eq!(recreated.environment, apply.environment);
+
+    let unknown = service.recreate_service(selection, ("app", "search")).await;
+    assert!(
+        matches!(&unknown, Err(MmError::Environment { message }) if message.contains("does not run service 'search'") && message.contains("mm deploy plan")),
+        "{unknown:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_ahead_step_and_its_rollback_keep_each_scaled_services_count()
 -> Result<(), Box<dyn std::error::Error>> {
     use mm::app::StackStep;
@@ -6263,6 +6300,20 @@ impl LocalDeploymentRuntime for FakeRuntime {
         self.mutation()?;
         self.note_scaled(
             format!("ahead:{}", services.join(",")),
+            target,
+            counts.clone(),
+        )
+    }
+
+    async fn recreate_services(
+        &self,
+        target: &RuntimeTarget,
+        services: &[String],
+        counts: &BTreeMap<String, u32>,
+    ) -> Result<(), MmError> {
+        self.mutation()?;
+        self.note_scaled(
+            format!("recreate:{}", services.join(",")),
             target,
             counts.clone(),
         )

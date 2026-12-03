@@ -84,7 +84,7 @@ pub enum AgentAction {
     Plan,
     /// Run, cancel, or retry a job, or run a schedule now.
     JobRun,
-    /// Restart one service's containers.
+    /// Restart or recreate one service's containers.
     ServiceRestart,
     /// Reconcile jobs and schedules, or enable and disable a schedule.
     ScheduleManage,

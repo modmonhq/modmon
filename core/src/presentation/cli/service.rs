@@ -19,6 +19,12 @@ pub enum ServiceCommand {
         #[arg(value_name = "SERVICE")]
         service: String,
     },
+    /// Replace a service's containers with new ones from the deployed
+    /// configuration, without a deployment. Volumes are kept.
+    Recreate {
+        #[arg(value_name = "SERVICE")]
+        service: String,
+    },
 }
 
 pub(super) async fn run(
@@ -78,7 +84,24 @@ pub(super) async fn run(
         }
         ServiceCommand::Restart { service } => {
             run_service_restart(
-                &service,
+                (
+                    &service,
+                    crate::domain::observability::ServiceRenewal::Restart,
+                ),
+                &invocation.selection,
+                invocation.home(),
+                invocation.runtime_kind,
+                invocation.format,
+                &invocation.services,
+            )
+            .await
+        }
+        ServiceCommand::Recreate { service } => {
+            run_service_restart(
+                (
+                    &service,
+                    crate::domain::observability::ServiceRenewal::Recreate,
+                ),
                 &invocation.selection,
                 invocation.home(),
                 invocation.runtime_kind,
@@ -331,7 +354,7 @@ pub(super) async fn run_service_status(
 }
 
 pub(super) async fn run_service_restart(
-    service: &str,
+    (service, renewal): (&str, crate::domain::observability::ServiceRenewal),
     selection: &WorkspaceSelection,
     explicit_home: Option<&std::path::Path>,
     runtime: crate::domain::runtime::RuntimeKind,
@@ -340,33 +363,46 @@ pub(super) async fn run_service_restart(
 ) -> Result<u8, MmError> {
     let gateway = composition::service_gateway(selection, explicit_home, runtime, services)?;
     let progress = crate::presentation::inline::Progress::new(format);
+    let request = crate::domain::observability::RestartRequest {
+        selector: crate::domain::observability::ServiceSelector {
+            stack: None,
+            module: None,
+            service: service.to_owned(),
+            container: None,
+        },
+        approval: approval("cli", false),
+    };
     let outcome = crate::presentation::inline::step(
         &progress,
-        ("restart", &format!("Restarting {service}")),
-        gateway.restart(crate::domain::observability::RestartRequest {
-            selector: crate::domain::observability::ServiceSelector {
-                stack: None,
-                module: None,
-                service: service.to_owned(),
-                container: None,
-            },
-            approval: approval("cli", false),
-        }),
-        |_| Some(format!("Restarted {service}")),
+        (
+            renewal.verb(),
+            &format!("{} {service}", renewal.doing_title()),
+        ),
+        async {
+            match renewal {
+                crate::domain::observability::ServiceRenewal::Restart => {
+                    gateway.restart(request).await
+                }
+                crate::domain::observability::ServiceRenewal::Recreate => {
+                    gateway.recreate(request).await
+                }
+            }
+        },
+        |_| Some(format!("{} {service}", renewal.done_title())),
     )
     .await?;
     progress.finish();
     if format == OutputFormat::Json {
         output::write_json(&outcome)?;
     } else {
-        let summary = output::restart_summary(&outcome);
+        let summary = output::restart_summary(&outcome, renewal);
         writeln!(
             crate::presentation::record::stdout().lock(),
             "{}",
             output::terminal_safe(&summary)
         )
         .map_err(|source| MmError::Io {
-            context: "writing restart result".to_owned(),
+            context: format!("writing {} result", renewal.verb()),
             source,
         })?;
     }

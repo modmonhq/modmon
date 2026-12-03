@@ -46,7 +46,7 @@ mod selection;
 mod self_update;
 mod service_gateway;
 pub use job_gateway::JobGateway;
-pub use service_gateway::ServiceGateway;
+pub use service_gateway::{LocalDeployment, ServiceGateway};
 mod services;
 mod shared_storage;
 pub use shared_storage::{SharedStorageNode, StorageScope};

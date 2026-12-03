@@ -73,6 +73,7 @@ fn workflow_event(
         | Action::RunCommand { .. }
         | Action::CloseStream
         | Action::Restart(_)
+        | Action::Recreate(_)
         | Action::CheckEnvironments(_)
         | Action::SwitchEnvironment(_)
         | Action::CancelSwitch

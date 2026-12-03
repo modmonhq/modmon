@@ -194,6 +194,7 @@ fn operation_name(method: &RemoteMethod) -> String {
             format!("delivery of commit {}", offer.commit.get(..12).unwrap_or(&offer.commit))
         }
         RemoteMethod::Restart(request) => format!("restart of service '{}'", request.selector.service),
+        RemoteMethod::Recreate(request) => format!("recreate of service '{}'", request.selector.service),
         RemoteMethod::RunJob(request) => format!("run of job '{}'", request.job),
         RemoteMethod::Cancel { .. } => "cancellation".to_owned(),
         RemoteMethod::StageValues(_) => "change of secrets and variables".to_owned(),

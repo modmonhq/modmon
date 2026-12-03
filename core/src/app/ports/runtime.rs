@@ -470,6 +470,20 @@ pub trait LocalDeploymentRuntime: Send + Sync {
             message: "this runtime cannot remove single services of a project".to_owned(),
         })
     }
+    /// Replaces every container of `services` in the target's project with
+    /// a new one from the target's files, whether or not their
+    /// configuration changed, and starts none of what they depend on.
+    /// `counts` as in `apply_services`. Volumes stay.
+    async fn recreate_services(
+        &self,
+        _target: &RuntimeTarget,
+        _services: &[String],
+        _counts: &std::collections::BTreeMap<String, u32>,
+    ) -> Result<(), MmError> {
+        Err(MmError::RuntimeResponse {
+            message: "this runtime cannot recreate the containers of a service".to_owned(),
+        })
+    }
 }
 
 #[async_trait]

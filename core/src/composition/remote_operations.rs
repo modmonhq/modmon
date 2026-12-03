@@ -1,6 +1,7 @@
-//! What `operate` does on a host for `mmd`: restart a service's containers
-//! and run the jobs the deployed configuration declares, through the same
-//! services `mm` uses on this machine, as the node this host is.
+//! What `operate` does on a host for `mmd`: restart or recreate a
+//! service's containers and run the jobs the deployed configuration
+//! declares, through the same services `mm` uses on this machine, as the
+//! node this host is.
 
 use super::DaemonUseCaseAdapter;
 use crate::app::ports::RemoteRequestContext;
@@ -39,6 +40,24 @@ impl DaemonUseCaseAdapter {
             });
         }
         operations.restart(&selection, request).await
+    }
+
+    pub(super) async fn recreate_here(
+        &self,
+        context: &RemoteRequestContext,
+        request: RestartRequest,
+    ) -> Result<RestartOutcome, MmError> {
+        let selection = self.selection(context)?;
+        let deployment = self.deployment(&selection, None).await?;
+        runtime_operations_service_on(
+            selection.document_scope(),
+            &selection.start,
+            Some(&self.mm_home),
+            context.scope.runtime,
+            &RuntimeComposition::new(),
+        )?
+        .recreate(&selection, request, &deployment)
+        .await
     }
 
     pub(super) async fn run_job_here(

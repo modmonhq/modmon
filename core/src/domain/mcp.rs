@@ -118,7 +118,12 @@ impl McpServerConfig {
     pub fn call_bound(&self, operation: &str) -> Option<std::time::Duration> {
         (!matches!(
             operation,
-            "deploy_apply" | "build_apply" | "job_apply" | "setup_apply" | "service_restart_apply"
+            "deploy_apply"
+                | "build_apply"
+                | "job_apply"
+                | "setup_apply"
+                | "service_restart_apply"
+                | "service_recreate_apply"
         ))
         .then(|| std::time::Duration::from_millis(self.request_timeout_ms))
     }

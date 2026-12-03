@@ -3,11 +3,13 @@ use serde::{Deserialize, Serialize};
 
 use super::{McpScope, McpSelectedScope};
 use crate::domain::error::MmError;
+use crate::domain::observability::ServiceRenewal;
 use crate::domain::runtime::{RuntimeKind, ServiceSnapshot, ServiceState};
 use crate::domain::workspace::WorkspaceSnapshot;
 
-/// `mm_service_restart_plan`: review a restart of one service, as
-/// `mm service restart SERVICE` makes it.
+/// `mm_service_restart_plan` and `mm_service_recreate_plan`: review a
+/// restart or a recreate of one service, as `mm service restart SERVICE`
+/// and `mm service recreate SERVICE` make it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct McpServiceRestartPlanRequest {
@@ -15,7 +17,8 @@ pub struct McpServiceRestartPlanRequest {
     pub service: String,
 }
 
-/// `mm_service_restart_apply`: restart the service just reviewed.
+/// `mm_service_restart_apply` and `mm_service_recreate_apply`: restart or
+/// recreate the service just reviewed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct McpServiceRestartApplyRequest {
@@ -27,8 +30,9 @@ pub struct McpServiceRestartApplyRequest {
     pub confirmation: String,
 }
 
-/// What a restart will touch: the service, where it runs, and the
-/// containers (and on a cluster target, the nodes) it restarts.
+/// What a restart or recreate will touch: the service, where it runs, and
+/// the containers (and on a cluster target, the nodes) it restarts or
+/// replaces.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct McpServiceRestartPlan {
     pub plan_hash: String,
@@ -43,7 +47,8 @@ pub struct McpServiceRestartPlan {
     pub module: Option<String>,
     pub service: String,
     pub state: ServiceState,
-    /// The containers the restart stops and starts again.
+    /// The containers the restart stops and starts again, or the recreate
+    /// replaces.
     pub containers: Vec<String>,
     /// The nodes of a cluster target the service runs on, restarted one
     /// at a time; empty on one host.
@@ -59,8 +64,9 @@ impl McpServiceRestartPlan {
         scope: &McpSelectedScope,
         remote: bool,
         snapshot: &WorkspaceSnapshot,
-        service: &str,
+        (service, renewal): (&str, ServiceRenewal),
     ) -> Result<Self, MmError> {
+        let verb = renewal.verb();
         let matches = snapshot
             .stacks
             .iter()
@@ -72,7 +78,7 @@ impl McpServiceRestartPlan {
             [] => return Err(unknown_service(scope, snapshot, service)),
             _ => {
                 return Err(refusal(format!(
-                    "service '{service}' is in more than one stack ({}) of environment '{}', and a restart names one service; the user restarts it with `mm service restart`",
+                    "service '{service}' is in more than one stack ({}) of environment '{}', and a {verb} names one service; the user runs `mm service {verb}`",
                     matches
                         .iter()
                         .map(|candidate| candidate.stack.as_str())
@@ -84,17 +90,17 @@ impl McpServiceRestartPlan {
         };
         if found.containers.iter().all(|container| container.history) {
             return Err(refusal(format!(
-                "service '{service}' runs no container in environment '{}', so there is nothing to restart; mm_deploy_plan reviews a deployment that starts it",
+                "service '{service}' runs no container in environment '{}', so there is nothing to {verb}; mm_deploy_plan reviews a deployment that starts it",
                 scope.environment
             )));
         }
-        Self::new(scope, remote, &snapshot.config_hash, found)
+        Self::new(scope, remote, (&snapshot.config_hash, renewal), found)
     }
 
     fn new(
         scope: &McpSelectedScope,
         remote: bool,
-        config_hash: &str,
+        (config_hash, renewal): (&str, ServiceRenewal),
         service: &ServiceSnapshot,
     ) -> Result<Self, MmError> {
         let mut containers = service
@@ -111,7 +117,10 @@ impl McpServiceRestartPlan {
             .map(|node| node.node.clone())
             .collect::<Vec<_>>();
         let bytes = serde_json::to_vec(&(
-            "mm-mcp-service-restart-v1",
+            match renewal {
+                ServiceRenewal::Restart => "mm-mcp-service-restart-v1",
+                ServiceRenewal::Recreate => "mm-mcp-service-recreate-v1",
+            },
             config_hash,
             scope,
             remote,
@@ -120,7 +129,7 @@ impl McpServiceRestartPlan {
             &nodes,
         ))
         .map_err(|error| MmError::State {
-            message: format!("canonicalizing an MCP restart plan: {error}"),
+            message: format!("canonicalizing an MCP {} plan: {error}", renewal.verb()),
         })?;
         Ok(Self {
             plan_hash: blake3::hash(&bytes).to_hex().to_string(),

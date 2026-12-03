@@ -16,7 +16,15 @@ use mm::domain::remote::{RemoteMethod, RemoteResult};
 use mm::domain::scheduler::{JobRunRequest, JobRunsRequest};
 
 fn restart() -> RemoteMethod {
-    RemoteMethod::Restart(RestartRequest {
+    RemoteMethod::Restart(web())
+}
+
+fn recreate() -> RemoteMethod {
+    RemoteMethod::Recreate(web())
+}
+
+fn web() -> RestartRequest {
+    RestartRequest {
         selector: ServiceSelector {
             stack: None,
             module: None,
@@ -28,7 +36,7 @@ fn restart() -> RemoteMethod {
             source: "forged".to_owned(),
             approved_high_risk: false,
         },
-    })
+    }
 }
 
 fn run_job() -> RemoteMethod {
@@ -185,5 +193,34 @@ async fn a_running_job_takes_no_turn_and_a_restart_waits_for_its_turn() -> TestR
         RemoteResult::DeploymentApplied(_)
     ));
     assert!(matches!(job.result(PROMPT).await?, RemoteResult::JobRun(_)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_operator_recreates_a_service_as_a_restart_capability_and_it_is_audited() -> TestResult {
+    let host = Host::with_alice().await?;
+    let RemoteResult::Restarted(outcome) = host.ask(BOB, recreate()).await?.result(PROMPT).await?
+    else {
+        return Err("the recreate did not answer with what it recreated".into());
+    };
+    assert_eq!(outcome.containers, vec!["bob-recreated".to_owned()]);
+    let succeeded = audited(&host, "recreate", "succeeded").await?;
+    assert_eq!(succeeded.len(), 1, "a recreate is audited once");
+    assert_eq!(succeeded[0]["principal"], "bob");
+    assert_eq!(succeeded[0]["capability"]["action"], "restart");
+    let recreated = host
+        .audit()?
+        .into_iter()
+        .find(|record| record["result"] == "service-recreated")
+        .ok_or("the recreate left no record of what it recreated")?;
+    assert_eq!(
+        (&recreated["principal"], &recreated["detail"]["service"]),
+        (&serde_json::json!("bob"), &serde_json::json!("web"))
+    );
+
+    let (code, message) = host.ask(CAROL, recreate()).await?.refusal(PROMPT).await?;
+    assert_eq!(code, "MM_SECURITY", "{message}");
+    assert_eq!(audited(&host, "recreate", "denied").await?.len(), 1);
+    assert_eq!(host.handlers.finished.load(Ordering::SeqCst), 1);
     Ok(())
 }
