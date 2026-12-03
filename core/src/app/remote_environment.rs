@@ -43,6 +43,8 @@ mod rollout;
 mod rollout_plan;
 #[path = "remote_environment/runtimes.rs"]
 mod runtimes;
+#[path = "remote_environment/schedules.rs"]
+mod schedules;
 #[path = "remote_environment/services.rs"]
 mod services;
 #[path = "remote_environment/storage.rs"]

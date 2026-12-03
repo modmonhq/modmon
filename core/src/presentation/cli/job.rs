@@ -51,13 +51,13 @@ pub enum ScheduleCommand {
         #[arg(long, requires = "plan")]
         yes: bool,
     },
-    /// List schedules and their durable next due time.
+    /// List schedules, their next due time, and who paused one by hand.
     List,
     /// Show one schedule.
     Show { name: String },
-    /// Enable one reconciled schedule.
+    /// Resume a schedule, on the hosts that keep it on a remote target.
     Enable { name: String },
-    /// Disable one reconciled schedule without deleting history.
+    /// Pause a schedule until it is enabled again or a deployment changes it.
     Disable { name: String },
     /// Enqueue the schedule's job immediately, independent of enabled state.
     RunNow {
@@ -254,6 +254,24 @@ pub(super) async fn run_schedule_command(
     services: &RuntimeComposition,
     cancellation: crate::domain::observability::OperationCancellation,
 ) -> Result<u8, MmError> {
+    let approval = approval("cli", false);
+    let command = match command {
+        ScheduleCommand::List
+        | ScheduleCommand::Show { .. }
+        | ScheduleCommand::Next { .. }
+        | ScheduleCommand::Enable { .. }
+        | ScheduleCommand::Disable { .. } => {
+            let gateway = composition::job_gateway_as(
+                selection,
+                mm_home,
+                runtime,
+                services,
+                composition::RemoteIdentity::User,
+            )?;
+            return run_schedule_state(command, &gateway, &approval, format).await;
+        }
+        command => command,
+    };
     if composition::remote_environment(selection, mm_home, runtime)?.is_some() {
         return Err(crate::domain::scheduler::remote_schedules(
             selection
@@ -263,7 +281,6 @@ pub(super) async fn run_schedule_command(
         ));
     }
     let manager = composition::job_scheduler_service(&selection.start, mm_home, runtime, services)?;
-    let approval = approval("cli", false);
     match command {
         ScheduleCommand::Reconcile { plan, yes } => {
             let preview = manager.plan_reconciliation(selection, &approval)?;
@@ -280,38 +297,6 @@ pub(super) async fn run_schedule_command(
             }
             let applied = manager.apply_reconciliation(selection, &approval, &plan)?;
             output::write_scheduler_plan(&applied, format)?;
-            Ok(0)
-        }
-        ScheduleCommand::List => {
-            output::write_schedules(&manager.list_schedules(selection, &approval)?, format)?;
-            Ok(0)
-        }
-        ScheduleCommand::Show { name } | ScheduleCommand::Next { name } => {
-            let schedules = manager
-                .list_schedules(selection, &approval)?
-                .into_iter()
-                .filter(|schedule| schedule.name == name)
-                .collect::<Vec<_>>();
-            if schedules.is_empty() {
-                return Err(MmError::Environment {
-                    message: format!("schedule '{name}' was not found"),
-                });
-            }
-            output::write_schedules(&schedules, format)?;
-            Ok(0)
-        }
-        ScheduleCommand::Enable { name } => {
-            output::write_schedules(
-                &[manager.set_schedule_enabled(selection, &name, true, &approval)?],
-                format,
-            )?;
-            Ok(0)
-        }
-        ScheduleCommand::Disable { name } => {
-            output::write_schedules(
-                &[manager.set_schedule_enabled(selection, &name, false, &approval)?],
-                format,
-            )?;
             Ok(0)
         }
         ScheduleCommand::RunNow { name, no_wait } => {
@@ -337,7 +322,49 @@ pub(super) async fn run_schedule_command(
                 .await?;
             Ok(0)
         }
+        ScheduleCommand::List
+        | ScheduleCommand::Show { .. }
+        | ScheduleCommand::Next { .. }
+        | ScheduleCommand::Enable { .. }
+        | ScheduleCommand::Disable { .. } => Ok(0),
     }
+}
+
+/// What the schedules are, and pausing or resuming one: through the hosts
+/// of a remote environment, or on this machine.
+async fn run_schedule_state(
+    command: ScheduleCommand,
+    gateway: &crate::app::JobGateway,
+    approval: &crate::domain::observability::ApprovalContext,
+    format: OutputFormat,
+) -> Result<u8, MmError> {
+    let schedules = match command {
+        ScheduleCommand::Show { name } | ScheduleCommand::Next { name } => {
+            let schedules = gateway
+                .schedules(approval)
+                .await?
+                .into_iter()
+                .filter(|schedule| schedule.name == name)
+                .collect::<Vec<_>>();
+            if schedules.is_empty() {
+                return Err(MmError::Environment {
+                    message: format!(
+                        "schedule '{name}' was not found; `mm job schedule list` lists the schedules"
+                    ),
+                });
+            }
+            schedules
+        }
+        ScheduleCommand::Enable { name } => {
+            gateway.set_schedule_enabled(&name, true, approval).await?
+        }
+        ScheduleCommand::Disable { name } => {
+            gateway.set_schedule_enabled(&name, false, approval).await?
+        }
+        _ => gateway.schedules(approval).await?,
+    };
+    output::write_schedules(&schedules, format)?;
+    Ok(0)
 }
 
 pub(super) async fn wait_for_job(

@@ -37,6 +37,8 @@ impl RemoteMethod {
             Self::Recreate(_) => "recreate",
             Self::RunJob(_) => "run_job",
             Self::JobRuns(_) => "job_runs",
+            Self::Schedules => "schedules",
+            Self::SetSchedule(_) => "set_schedule",
             Self::Cancel { .. } => "cancel",
             Self::SecretRecipient => "secret_recipient",
             Self::StageValues(_) => "stage_values",
@@ -69,6 +71,7 @@ impl RemoteMethod {
             | Self::Restart(_)
             | Self::Recreate(_)
             | Self::RunJob(_)
+            | Self::SetSchedule(_)
             | Self::StageValues(_)
             | Self::StoreRestore(_)
             | Self::StoreMigrate { .. }
@@ -81,12 +84,16 @@ impl RemoteMethod {
     }
 
     /// Whether the request waits for the host's one turn to change it. A
-    /// command in a container and a job do not: they change nothing the
-    /// host's deployment records, and a job may run for hours. A
-    /// cancellation must not wait behind what it stops.
+    /// command in a container, a job, and a schedule's pause do not: they
+    /// change nothing the host's deployment records, and a job may run for
+    /// hours. A cancellation must not wait behind what it stops.
     #[must_use]
     pub const fn takes_turn(&self) -> bool {
-        self.is_mutation() && !matches!(self, Self::Exec(_) | Self::RunJob(_) | Self::Cancel { .. })
+        self.is_mutation()
+            && !matches!(
+                self,
+                Self::Exec(_) | Self::RunJob(_) | Self::SetSchedule(_) | Self::Cancel { .. }
+            )
     }
 
     /// Whether the request is an operation in flight while it runs: one

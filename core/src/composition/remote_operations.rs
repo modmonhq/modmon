@@ -1,7 +1,7 @@
 //! What `operate` does on a host for `mmd`: restart or recreate a
-//! service's containers and run the jobs the deployed configuration
-//! declares, through the same services `mm` uses on this machine, as the
-//! node this host is.
+//! service's containers, run the jobs the deployed configuration declares,
+//! and pause or resume its schedules, through the same services `mm` uses on
+//! this machine, as the node this host is.
 
 use super::DaemonUseCaseAdapter;
 use crate::app::ports::RemoteRequestContext;
@@ -124,6 +124,44 @@ impl DaemonUseCaseAdapter {
         )?
         .runs(&selection, &request, &approval(context))
         .await
+    }
+}
+
+impl DaemonUseCaseAdapter {
+    pub(super) fn schedules_here(
+        &self,
+        context: &RemoteRequestContext,
+    ) -> Result<Vec<crate::domain::scheduler::ScheduleRecord>, MmError> {
+        let selection = self.selection(context)?;
+        job_scheduler_service_on(
+            selection.document_scope(),
+            &selection.start,
+            Some(&self.mm_home),
+            context.scope.runtime,
+            &RuntimeComposition::new(),
+        )?
+        .list_schedules(&selection, &approval(context))
+    }
+
+    pub(super) fn set_schedule_here(
+        &self,
+        context: &RemoteRequestContext,
+        toggle: &crate::domain::scheduler::ScheduleToggle,
+    ) -> Result<crate::domain::scheduler::ScheduleRecord, MmError> {
+        let selection = self.selection(context)?;
+        job_scheduler_service_on(
+            selection.document_scope(),
+            &selection.start,
+            Some(&self.mm_home),
+            context.scope.runtime,
+            &RuntimeComposition::new(),
+        )?
+        .set_schedule_enabled(
+            &selection,
+            &toggle.schedule,
+            toggle.enabled,
+            &approval(context),
+        )
     }
 }
 

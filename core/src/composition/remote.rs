@@ -149,50 +149,6 @@ pub(crate) fn remote_environment_as(
     )))
 }
 
-fn with_project_files(
-    remote: crate::app::RemoteEnvironment,
-    document: &crate::domain::config::ConfigDocument,
-    environment: &str,
-) -> crate::app::RemoteEnvironment {
-    let index = crate::adapters::environment::EnvironmentIndexer.index(document, environment);
-    remote
-        .with_compose_wait(compose_wait(document))
-        .with_version_pin(crate::domain::version_pin::VersionPin::of(
-            &document.config,
-            environment,
-        ))
-        .with_template_defaults(crate::app::template_defaulted_secrets(
-            document,
-            environment,
-            &index,
-        ))
-}
-
-/// The longest `domain::compose_timing::compose_wait` of the
-/// configuration's stacks, for any provider and with each variable at its
-/// default; a file that cannot be read counts for nothing.
-fn compose_wait(document: &crate::domain::config::ConfigDocument) -> std::time::Duration {
-    document
-        .config
-        .stacks
-        .values()
-        .map(|stack| {
-            let models = stack
-                .files
-                .iter()
-                .filter_map(|file| std::fs::read_to_string(document.root.join(file)).ok())
-                .filter_map(|text| serde_yaml_ng::from_str(&text).ok())
-                .collect::<Vec<serde_yaml_ng::Value>>();
-            crate::domain::compose_timing::compose_wait(
-                &models,
-                &|_| None,
-                crate::domain::compose_timing::ComposeOrder::OneByOne,
-            )
-        })
-        .max()
-        .unwrap_or_default()
-}
-
 pub struct DaemonUseCaseAdapter {
     mm_home: PathBuf,
     mesh: Option<Arc<dyn crate::app::ports::MeshHost>>,
@@ -210,7 +166,7 @@ pub struct DaemonUseCaseAdapter {
 mod clients;
 #[path = "daemon_host.rs"]
 mod daemon_host;
-use clients::{client_identity, cluster_nodes};
+use clients::{client_identity, cluster_nodes, with_project_files};
 
 impl DaemonUseCaseAdapter {
     /// Remote hosts never build: a deployment's images come from the build
@@ -730,6 +686,21 @@ impl crate::app::ports::RemoteUseCases for DaemonUseCaseAdapter {
         request: crate::domain::scheduler::JobRunsRequest,
     ) -> Result<Vec<crate::domain::scheduler::JobRun>, MmError> {
         self.job_runs_here(context, request).await
+    }
+
+    async fn schedules(
+        &self,
+        context: &crate::app::ports::RemoteRequestContext,
+    ) -> Result<Vec<crate::domain::scheduler::ScheduleRecord>, MmError> {
+        self.schedules_here(context)
+    }
+
+    async fn set_schedule(
+        &self,
+        context: &crate::app::ports::RemoteRequestContext,
+        toggle: crate::domain::scheduler::ScheduleToggle,
+    ) -> Result<crate::domain::scheduler::ScheduleRecord, MmError> {
+        self.set_schedule_here(context, &toggle)
     }
 
     async fn cancel_job_runs(

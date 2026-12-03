@@ -659,6 +659,41 @@ impl RemoteTransport for SshRemoteTransport {
         }
     }
 
+    async fn schedules(
+        &self,
+        scope: RemoteScope,
+    ) -> Result<Vec<crate::domain::scheduler::ScheduleRecord>, MmError> {
+        match self
+            .unary(
+                scope,
+                RemoteMethod::Schedules,
+                Duration::from_millis(DEFAULT_REQUEST_TIMEOUT_MS),
+            )
+            .await?
+        {
+            RemoteResult::Schedules(schedules) => Ok(schedules),
+            _ => Err(protocol("remote schedules returned another result type")),
+        }
+    }
+
+    async fn set_schedule(
+        &self,
+        scope: RemoteScope,
+        toggle: crate::domain::scheduler::ScheduleToggle,
+    ) -> Result<crate::domain::scheduler::ScheduleRecord, MmError> {
+        match self
+            .unary(
+                scope,
+                RemoteMethod::SetSchedule(toggle),
+                Duration::from_millis(DEFAULT_REQUEST_TIMEOUT_MS),
+            )
+            .await?
+        {
+            RemoteResult::Schedule(schedule) => Ok(*schedule),
+            _ => Err(protocol("remote schedule change returned another result type")),
+        }
+    }
+
     async fn whoami(&self, scope: RemoteScope) -> Result<RemoteIdentity, MmError> {
         match self
             .unary(

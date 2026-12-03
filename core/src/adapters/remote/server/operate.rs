@@ -1,6 +1,6 @@
 // What `operate` adds to `view` on a host: restarting or recreating a
-// service's containers and running the jobs the deployed configuration declares.
-// Neither changes what is deployed. Each is audited with its principal,
+// service's containers, running the jobs the deployed configuration declares,
+// and pausing or resuming its schedules. None changes what is deployed. Each is audited with its principal,
 // what it acted on, and how it ended.
 
 impl RemoteDaemon {
@@ -51,15 +51,30 @@ impl RemoteDaemon {
                 }))?;
                 RemoteResult::JobRun(Box::new(run))
             }
+            RemoteMethod::SetSchedule(toggle) => {
+                let toggling = self.use_cases.set_schedule(context, toggle);
+                let schedule = self.watched(context, checked()?, timeout, toggling).await?;
+                let result = if schedule.enabled { "schedule-resumed" } else { "schedule-paused" };
+                self.audit_operation(context, result, serde_json::json!({
+                    "schedule": schedule.name, "job": schedule.job,
+                }))?;
+                RemoteResult::Schedule(Box::new(schedule))
+            }
             RemoteMethod::JobRuns(_) if context.project_root.as_os_str().is_empty() => {
                 RemoteResult::JobRuns(Vec::new())
             }
             RemoteMethod::JobRuns(request) => {
                 RemoteResult::JobRuns(timed(timeout, self.use_cases.job_runs(context, request)).await?)
             }
+            RemoteMethod::Schedules if context.project_root.as_os_str().is_empty() => {
+                RemoteResult::Schedules(Vec::new())
+            }
+            RemoteMethod::Schedules => {
+                RemoteResult::Schedules(timed(timeout, self.use_cases.schedules(context)).await?)
+            }
             _ => {
                 return Err(MmError::State {
-                    message: "this is no restart, recreate, or job request".to_owned(),
+                    message: "this is no restart, recreate, job, or schedule request".to_owned(),
                 });
             }
         };

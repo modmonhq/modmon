@@ -34,6 +34,14 @@ pub(super) async fn apply_scheduler_action(
     action: Action,
     use_cases: &TuiUseCases<'_>,
 ) {
+    if let (Action::ToggleSchedule(name, enabled), Some(_)) = (&action, model.remote()) {
+        use_cases.operations.set_schedule(name.clone(), *enabled);
+        model.scheduler_message = Some(format!(
+            "{} schedule '{name}' on the hosts…",
+            if *enabled { "Resuming" } else { "Pausing" }
+        ));
+        return;
+    }
     let approval = tui_approval();
     let result = match action {
         Action::RunJob(name) => use_cases
@@ -128,7 +136,9 @@ pub(super) async fn refresh_scheduler(model: &mut Model, use_cases: &TuiUseCases
     {
         model.jobs = jobs;
     }
-    if let Ok(schedules) = use_cases
+    if model.remote().is_some() {
+        use_cases.operations.read_schedules();
+    } else if let Ok(schedules) = use_cases
         .scheduler
         .list_schedules(use_cases.selection, &approval)
     {

@@ -410,7 +410,10 @@ impl RemoteDaemon {
             RemoteMethod::Cancel { operation } => {
                 self.cancel(writer, context, operation.as_deref(), timeout).await
             }
-            method @ (RemoteMethod::Restart(_) | RemoteMethod::Recreate(_) | RemoteMethod::RunJob(_)) => {
+            method @ (RemoteMethod::Restart(_)
+            | RemoteMethod::Recreate(_)
+            | RemoteMethod::RunJob(_)
+            | RemoteMethod::SetSchedule(_)) => {
                 self.operate(writer, context, method, pass.as_ref(), timeout).await
             }
             method @ (RemoteMethod::SecretRecipient
@@ -452,7 +455,9 @@ impl RemoteDaemon {
                 send_result(writer, context, RemoteResult::Names(Box::new(report))).await
             }
             RemoteMethod::Runtimes => self.runtimes(writer, context, timeout).await,
-            method @ RemoteMethod::JobRuns(_) => self.operate(writer, context, method, pass, timeout).await,
+            method @ (RemoteMethod::JobRuns(_) | RemoteMethod::Schedules) => {
+                self.operate(writer, context, method, pass, timeout).await
+            }
             method @ (RemoteMethod::StorageStatus { .. }
             | RemoteMethod::PlanVolumeDelete { .. }
             | RemoteMethod::DeleteVolume { .. }) => {

@@ -19,6 +19,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   it goes one node at a time. Also in the terminal UI (`R`) and over MCP
   (`mm_service_recreate_plan`, `mm_service_recreate_apply`). Hosts need `mmd`
   0.1.5; an older one says to upgrade it.
+- `mm job schedule disable` and `enable` pause and resume a schedule on a
+  remote environment, through `mmd` on the host that keeps it, at the
+  `operate` level. The pause stays until the schedule is enabled again or a
+  deployment changes its definition, and `mm job schedule list` (now also on
+  remote environments) shows who paused it and when. Hosts need `mmd` 0.1.5;
+  older ones refuse with `mm target setup plan --upgrade`.
+
+### Changed
+
+- A schedule paused or resumed by hand stays so through `mm job schedule
+  reconcile` and deployments that leave its definition alone; they used to
+  undo it.
 
 ### Fixed
 

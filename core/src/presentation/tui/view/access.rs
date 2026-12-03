@@ -285,6 +285,8 @@ fn render_schedules(frame: &mut Frame<'_>, area: Rect, model: &Model) {
             badge(Tone::Idle, "retired")
         } else if schedule.enabled {
             badge(Tone::Ok, "on")
+        } else if schedule.by_hand.is_some() {
+            badge(Tone::Warn, "paused")
         } else {
             badge(Tone::Idle, "off")
         };

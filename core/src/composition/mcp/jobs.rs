@@ -1,6 +1,7 @@
 //! `mm_read` kinds `jobs` and `schedules`: what the configuration
-//! declares and what ran, from the hosts of a remote environment through
-//! the same path as `mm job history`. A project that declares none reads as
+//! declares, what the hosts keep, and what ran, from the hosts of a remote
+//! environment through the same path as `mm job history` and
+//! `mm job schedule list`. A project that declares none reads as
 //! empty lists without asking anyone. Kind `deploy_logs` reads what
 //! `mm deploy logs` prints, through the same path.
 
@@ -57,11 +58,10 @@ impl McpApplicationAdapter {
                 "recent_runs": runs,
             }));
         }
-        let reconciled = match local {
-            Some((scheduler, local_selection)) if !document.config.schedules.is_empty() => {
-                scheduler.list_schedules(local_selection, &self.approval())?
-            }
-            _ => Vec::new(),
+        let reconciled = if document.config.schedules.is_empty() {
+            Vec::new()
+        } else {
+            gateway.schedules(&self.approval()).await?
         };
         json_value(serde_json::json!({
             "configured": &document.config.schedules,
@@ -105,7 +105,8 @@ impl McpApplicationAdapter {
         page_value(items, offset, limit)
     }
 
-    /// Schedules of a remote environment change with its deployment.
+    /// Schedules of a remote environment change with its deployment; only
+    /// a pause or resume goes to its hosts.
     pub(super) fn refuse_remote_schedules(
         &self,
         context: &McpRequestContext,
@@ -113,9 +114,7 @@ impl McpApplicationAdapter {
     ) -> Result<(), MmError> {
         let schedules = matches!(
             action,
-            McpJobAction::Reconcile
-                | McpJobAction::RunSchedule { .. }
-                | McpJobAction::SetScheduleEnabled { .. }
+            McpJobAction::Reconcile | McpJobAction::RunSchedule { .. }
         );
         if schedules && self.remote(&self.selection(context), context)?.is_some() {
             return Err(crate::domain::scheduler::remote_schedules(

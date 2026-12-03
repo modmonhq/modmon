@@ -4,7 +4,9 @@ use crate::app::{JobSchedulerService, RemoteEnvironment, WorkspaceSelection};
 use crate::domain::config::ConfigDocument;
 use crate::domain::error::MmError;
 use crate::domain::observability::ApprovalContext;
-use crate::domain::scheduler::{JobRun, JobRunRequest, JobRunsRequest, JobTrigger};
+use crate::domain::scheduler::{
+    JobRun, JobRunRequest, JobRunsRequest, JobTrigger, ScheduleRecord, ScheduleToggle,
+};
 
 /// How the record of a run a deployment started begins its `source`.
 const DEPLOYMENT_SOURCE: &str = "deployment ";
@@ -95,6 +97,57 @@ impl JobGateway {
                     return Ok(Vec::new());
                 }
                 environment.job_runs(request).await
+            }
+        }
+    }
+
+    /// The schedules of the environment: on a remote environment, those
+    /// each host keeps, labelled with its node on a cluster.
+    pub async fn schedules(
+        &self,
+        approval: &ApprovalContext,
+    ) -> Result<Vec<ScheduleRecord>, MmError> {
+        match self {
+            Self::Local {
+                scheduler,
+                selection,
+            } => scheduler.list_schedules(selection, approval),
+            Self::Remote {
+                environment,
+                document,
+            } => {
+                if document.config.schedules.is_empty() {
+                    return Ok(Vec::new());
+                }
+                environment.schedules().await
+            }
+        }
+    }
+
+    /// Pauses or resumes a schedule until it is toggled again or a
+    /// deployment changes its definition: on a remote environment, on every
+    /// node that keeps it.
+    pub async fn set_schedule_enabled(
+        &self,
+        name: &str,
+        enabled: bool,
+        approval: &ApprovalContext,
+    ) -> Result<Vec<ScheduleRecord>, MmError> {
+        match self {
+            Self::Local {
+                scheduler,
+                selection,
+            } => {
+                Ok(vec![scheduler.set_schedule_enabled(
+                    selection, name, enabled, approval,
+                )?])
+            }
+            Self::Remote { environment, .. } => {
+                let toggle = ScheduleToggle {
+                    schedule: name.to_owned(),
+                    enabled,
+                };
+                environment.set_schedule(&toggle).await
             }
         }
     }

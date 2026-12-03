@@ -1,0 +1,24 @@
+{
+  "request_id": "00000000-0000-4000-8000-000000000001",
+  "result": {
+    "result": "schedule",
+    "value": {
+      "by_hand": {
+        "at_unix_ms": 1,
+        "principal": "web"
+      },
+      "definition_hash": "web",
+      "enabled": true,
+      "environment": "web",
+      "generation": 1,
+      "job": "web",
+      "name": "web",
+      "next_due_at_unix_ms": 1,
+      "node": "web",
+      "project_id": "00000000-0000-4000-8000-000000000001",
+      "retired": true
+    }
+  },
+  "type": "result",
+  "version": 1
+}

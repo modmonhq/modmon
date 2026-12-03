@@ -137,6 +137,11 @@ schedules there, and the host that runs a schedule's job starts its runs, so
 on a cluster a schedule runs on its job's node only. In the terminal UI's Jobs page, `t` runs one controller
 cycle; defining a cron expression does not install an operating-system cron entry.
 
+On a remote target, `list`, `show`, `next`, `enable`, and `disable` work as
+they do here; the other schedule commands are refused with
+`MM_REMOTE_SCHEDULES`. To run a remote schedule's job now, use `mm job run
+JOB`.
+
 ## Run a schedule in some environments
 
 A schedule runs in every environment its job runs in. To run it in fewer,
@@ -162,6 +167,38 @@ does not run there. Hosts need `mmd` 0.1.5 or later for both. An older `mmd`
 plans every schedule of a job in each of the job's environments and says it
 ignores `schedules.NAME.environments`, and it refuses a job that leaves the
 environment out; upgrade it with `mm target setup plan --upgrade`.
+
+## Pause a schedule
+
+`disable` pauses a schedule without a configuration change or a deployment,
+for example during a migration window or an incident. `enable` resumes it:
+
+```sh
+mm --environment production job schedule disable nightly
+mm --environment production job schedule enable nightly
+```
+
+A pause stays until the schedule is enabled again, or until a deployment
+changes the schedule's definition in `mm.yaml` (its cron, its job, `enabled`,
+or any other key). A deployment that leaves the definition alone keeps the
+pause. The same rule holds the other way: `enable` on a schedule whose
+definition says `enabled: false` runs it until a deployment changes it.
+
+`mm job schedule list` shows who paused or resumed a schedule by hand, and
+when, for as long as it holds:
+
+```text
+nightly  job=backup enabled=false retired=false next=None generation=3 node=app-2  paused by bob at 2026-12-02 14:05 UTC
+```
+
+On a remote target the pause is made by `mmd` on each host that keeps the
+schedule: on a cluster, the node of its job. If a deployment moves the job to
+another node, the schedule starts there as its definition says. Pausing and
+resuming need the `operate` level (or higher) in the
+[users file](./remote-access.md#levels); the host's audit log records who did
+it. A host whose `mmd` is older than this `mm` refuses the request and names
+the upgrade: `mm target setup plan --upgrade`. A run that already started goes
+on; `disable` only stops new runs.
 
 ## Timing and retries
 

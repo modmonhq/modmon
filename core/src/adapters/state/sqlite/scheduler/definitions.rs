@@ -100,27 +100,46 @@ macro_rules! scheduler_definitions { () => {
         let mut statement = connection
             .prepare(
                 "SELECT schedule_name, job_name, enabled, retired_at_ms IS NOT NULL,
-                        next_due_at_ms, definition_hash, generation
+                        next_due_at_ms, definition_hash, generation, definition_json
                  FROM schedules WHERE project_id=?1 AND environment_name=?2
                  ORDER BY schedule_name",
             )
             .map_err(state_error)?;
         let rows = statement
             .query_map(params![project_id.0.to_string(), environment], |row| {
-                Ok(ScheduleRecord {
-                    name: row.get(0)?,
-                    project_id,
-                    environment: environment.to_owned(),
-                    job: row.get(1)?,
-                    enabled: row.get(2)?,
-                    retired: row.get(3)?,
-                    next_due_at_unix_ms: row.get(4)?,
-                    definition_hash: row.get(5)?,
-                    generation: row_u64(row, 6)?,
-                })
+                Ok((
+                    ScheduleRecord {
+                        name: row.get(0)?,
+                        project_id,
+                        environment: environment.to_owned(),
+                        job: row.get(1)?,
+                        enabled: row.get(2)?,
+                        retired: row.get(3)?,
+                        next_due_at_unix_ms: row.get(4)?,
+                        definition_hash: row.get(5)?,
+                        generation: row_u64(row, 6)?,
+                        by_hand: None,
+                        node: None,
+                    },
+                    row.get::<_, String>(7)?,
+                ))
             })
             .map_err(state_error)?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(state_error)
+        let rows = rows.collect::<Result<Vec<_>, _>>().map_err(state_error)?;
+        let mut schedules = Vec::with_capacity(rows.len());
+        for (mut schedule, definition) in rows {
+            let definition: ScheduleConfig =
+                deserialize_definition(&self.path, &definition, "schedule")?;
+            if schedule.enabled != definition.enabled {
+                schedule.by_hand = crate::domain::scheduler::schedule_override(
+                    schedule.enabled,
+                    definition.enabled,
+                    newest_toggle(&connection, project_id, environment, &schedule.name)?,
+                );
+            }
+            schedules.push(schedule);
+        }
+        Ok(schedules)
     }
 
     fn set_schedule_enabled(
@@ -322,10 +341,14 @@ fn reconcile_schedules(
                 definition_json=excluded.definition_json,
                 definition_hash=excluded.definition_hash,
                 config_hash=excluded.config_hash,
-                enabled=excluded.enabled,
+                enabled=CASE
+                    WHEN schedules.definition_hash=excluded.definition_hash
+                         AND schedules.retired_at_ms IS NULL
+                    THEN schedules.enabled ELSE excluded.enabled END,
                 next_due_at_ms=CASE
                     WHEN schedules.definition_hash=excluded.definition_hash
-                         AND schedules.enabled=excluded.enabled
+                         AND (schedules.retired_at_ms IS NULL
+                              OR schedules.enabled=excluded.enabled)
                     THEN schedules.next_due_at_ms ELSE excluded.next_due_at_ms END,
                 generation=schedules.generation + CASE
                     WHEN schedules.definition_hash=excluded.definition_hash THEN 0 ELSE 1 END,
@@ -357,4 +380,28 @@ fn append_reconciliation_audit(
             "change_count".to_owned(), commit.plan.changes.len().to_string(),
         )]),
     })
+}
+
+fn newest_toggle(
+    connection: &Connection,
+    project_id: ProjectId,
+    environment: &str,
+    schedule: &str,
+) -> Result<Option<crate::domain::scheduler::ScheduleOverride>, MmError> {
+    connection
+        .query_row(
+            "SELECT principal, occurred_at_ms FROM job_audit
+             WHERE project_id=?1 AND environment_name=?2 AND subject_kind='schedule'
+               AND subject_id=?3 AND action IN ('enable', 'disable')
+             ORDER BY occurred_at_ms DESC, sequence DESC LIMIT 1",
+            params![project_id.0.to_string(), environment, schedule],
+            |row| {
+                Ok(crate::domain::scheduler::ScheduleOverride {
+                    principal: row.get(0)?,
+                    at_unix_ms: row.get(1)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(state_error)
 }

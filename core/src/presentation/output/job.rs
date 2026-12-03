@@ -57,19 +57,46 @@ pub(crate) fn write_schedules(
     let stdout = crate::presentation::record::stdout();
     let mut writer = stdout.lock();
     for schedule in schedules {
+        let node = schedule
+            .node
+            .as_deref()
+            .map(|node| format!(" node={}", terminal_safe(node)))
+            .unwrap_or_default();
         writeln!(
             writer,
-            "{}  job={} enabled={} retired={} next={:?} generation={}",
+            "{}  job={} enabled={} retired={} next={:?} generation={}{node}{}",
             terminal_safe(&schedule.name),
             terminal_safe(&schedule.job),
             schedule.enabled,
             schedule.retired,
             schedule.next_due_at_unix_ms,
             schedule.generation,
+            by_hand(schedule),
         )
         .map_err(output_error)?;
     }
     Ok(())
+}
+
+/// `  paused by bob at 2026-12-02 14:05 UTC`, for a schedule paused or
+/// resumed by hand.
+fn by_hand(schedule: &crate::domain::scheduler::ScheduleRecord) -> String {
+    let Some(by) = &schedule.by_hand else {
+        return String::new();
+    };
+    let at = chrono::DateTime::from_timestamp_millis(by.at_unix_ms)
+        .map_or_else(String::new, |time| {
+            time.format(" at %Y-%m-%d %H:%M UTC").to_string()
+        });
+    format!(
+        "  {} by {}{at}",
+        if schedule.enabled {
+            "resumed"
+        } else {
+            "paused"
+        },
+        terminal_safe(&by.principal)
+    )
 }
 
 pub(crate) fn write_scheduler_plan(

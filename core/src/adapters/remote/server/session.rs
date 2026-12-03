@@ -351,7 +351,8 @@ impl RemoteDaemon {
         scope: &crate::domain::remote::RemoteScope,
         method: &RemoteMethod,
     ) -> Result<std::path::PathBuf, MmError> {
-        let read = matches!(method, RemoteMethod::Status | RemoteMethod::Logs(_) | RemoteMethod::JobRuns(_));
+        let jobs = matches!(method, RemoteMethod::JobRuns(_) | RemoteMethod::Schedules);
+        let read = jobs || matches!(method, RemoteMethod::Status | RemoteMethod::Logs(_));
         match method {
             RemoteMethod::Status
             | RemoteMethod::Logs(_)
@@ -360,14 +361,16 @@ impl RemoteDaemon {
             | RemoteMethod::Restart(_)
             | RemoteMethod::Recreate(_)
             | RemoteMethod::RunJob(_)
-            | RemoteMethod::JobRuns(_) => {
+            | RemoteMethod::JobRuns(_)
+            | RemoteMethod::Schedules
+            | RemoteMethod::SetSchedule(_) => {
                 if let Some(deployed) = self.access.deployed(scope.project_id, &scope.environment)? {
                     return Ok(deployed.root);
                 }
                 if read && let Some(root) = self.attempted_root(scope)? {
                     return Ok(root);
                 }
-                if matches!(method, RemoteMethod::JobRuns(_)) {
+                if jobs {
                     return Ok(std::path::PathBuf::new());
                 }
                 Err(MmError::Remote {

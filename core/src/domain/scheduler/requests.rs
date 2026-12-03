@@ -171,15 +171,15 @@ pub fn undeclared_job(declared: &[&str], job: &str) -> String {
     )
 }
 
-/// Why a schedule of a remote environment is not reconciled, toggled, or
-/// started from this machine: its deployment reconciles the schedules on
-/// the host, which runs them on the job's node.
+/// Why a schedule of a remote environment is not reconciled or started
+/// from this machine: its deployment reconciles the schedules on the host,
+/// which runs them on the job's node.
 #[must_use]
 pub fn remote_schedules(environment: &str) -> crate::domain::error::MmError {
     crate::domain::error::MmError::Remote {
         code: "MM_REMOTE_SCHEDULES",
         message: format!(
-            "the schedules of '{environment}' are reconciled by its deployment and run by mmd on each job's node; change them in mm.yaml and deploy (`mm deploy plan --environment {environment}`). `mm job history` shows their runs"
+            "the schedules of '{environment}' are reconciled by its deployment and run by mmd on each job's node; change them in mm.yaml and deploy (`mm deploy plan --environment {environment}`). `mm job schedule disable NAME` pauses one until it is enabled again, `mm job run JOB` runs a job now, and `mm job history` shows their runs"
         ),
     }
     .in_own_words()

@@ -29,6 +29,7 @@ mod readiness;
 mod release;
 mod remote;
 mod remote_context;
+mod remote_transport;
 mod runtime;
 mod scheduler;
 mod secret_backends;
@@ -84,8 +85,9 @@ pub use readiness::{ReadinessProbe, StateInspector, StateRecoveryStore};
 pub use release::{
     DownloadedFile, InstallationFiles, ReleaseCache, ReleaseFiles, ReleaseManifestClient,
 };
-pub use remote::{RemoteTransport, RemoteUseCases};
+pub use remote::RemoteUseCases;
 pub use remote_context::RemoteRequestContext;
+pub use remote_transport::RemoteTransport;
 pub use runtime::{
     IngressVerifier, LocalDeploymentRuntime, OwnedVolumeFile, PrivilegedIngressInstaller,
     RootlessIngressInstaller, RuntimeDriver, VolumeOwnership,
