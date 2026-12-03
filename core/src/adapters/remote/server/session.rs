@@ -358,6 +358,7 @@ impl RemoteDaemon {
             | RemoteMethod::Exec(_)
             | RemoteMethod::Forward { .. }
             | RemoteMethod::Restart(_)
+            | RemoteMethod::Recreate(_)
             | RemoteMethod::RunJob(_)
             | RemoteMethod::JobRuns(_) => {
                 if let Some(deployed) = self.access.deployed(scope.project_id, &scope.environment)? {

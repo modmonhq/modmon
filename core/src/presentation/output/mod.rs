@@ -325,18 +325,23 @@ pub(crate) fn output_error(source: io::Error) -> MmError {
     }
 }
 
-/// One line describing a finished restart, for every interface that reports one.
-pub(crate) fn restart_summary(outcome: &crate::domain::observability::RestartOutcome) -> String {
+/// One line describing a finished restart or recreate, for every
+/// interface that reports one.
+pub(crate) fn restart_summary(
+    outcome: &crate::domain::observability::RestartOutcome,
+    renewal: crate::domain::observability::ServiceRenewal,
+) -> String {
     let service = &outcome.identity.service;
+    let done = renewal.done_title();
     let containers = match outcome.containers.len() {
         1 => "1 container".to_owned(),
         count => format!("{count} containers"),
     };
     match outcome.nodes.as_slice() {
-        [] => format!("Restarted {service} ({containers}); it is healthy."),
-        [node] => format!("Restarted {service} on {node} ({containers}); it is healthy."),
+        [] => format!("{done} {service} ({containers}); it is healthy."),
+        [node] => format!("{done} {service} on {node} ({containers}); it is healthy."),
         nodes => format!(
-            "Restarted {service} on {}, one node at a time, each healthy before the next ({containers}).",
+            "{done} {service} on {}, one node at a time, each healthy before the next ({containers}).",
             nodes.join(", then ")
         ),
     }

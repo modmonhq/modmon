@@ -38,6 +38,14 @@ pub(crate) fn service_gateway_as(
             services,
         )?),
         selection: Box::new(selection.clone()),
+        deployment: {
+            let (selection, home, services) = (
+                selection.clone(),
+                explicit_home.map(Path::to_path_buf),
+                services.clone(),
+            );
+            Box::new(move || services.deployment_service(&selection, home.as_deref()))
+        },
     })
 }
 

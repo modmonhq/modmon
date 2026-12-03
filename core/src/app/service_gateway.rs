@@ -1,10 +1,17 @@
 use crate::app::ports::{ExecStream, LogStream};
-use crate::app::{RemoteEnvironment, RuntimeOperationsService, WorkspaceSelection};
+use crate::app::{
+    DeploymentService, RemoteEnvironment, RuntimeOperationsService, WorkspaceSelection,
+};
 use crate::domain::error::MmError;
 use crate::domain::observability::{
-    ApprovalContext, ExecRequest, LogRequest, OperationCancellation, RestartOutcome, RestartRequest,
+    ApprovalContext, ExecRequest, LogRequest, OperationCancellation, RestartOutcome,
+    RestartRequest, ServiceRenewal,
 };
 use crate::domain::workspace::WorkspaceSnapshot;
+
+/// Builds the deployment service of the selected environment on this
+/// machine, which a recreate starts the service's new containers through.
+pub type LocalDeployment = Box<dyn Fn() -> Result<DeploymentService, MmError> + Send + Sync>;
 
 /// Status, logs, commands, and restarts for one selected environment, whether
 /// it runs on this machine, behind one remote daemon, or on the nodes of a
@@ -14,6 +21,7 @@ pub enum ServiceGateway {
     Local {
         operations: Box<RuntimeOperationsService>,
         selection: Box<WorkspaceSelection>,
+        deployment: LocalDeployment,
     },
     Remote {
         environment: Box<RemoteEnvironment>,
@@ -59,6 +67,7 @@ impl ServiceGateway {
             Self::Local {
                 operations,
                 selection,
+                ..
             } => operations.status(selection, approval).await,
             Self::Remote { environment } => environment.status_reporting(so_far).await,
         }
@@ -76,6 +85,7 @@ impl ServiceGateway {
             Self::Local {
                 operations,
                 selection,
+                ..
             } => {
                 if !request.nodes.is_empty() {
                     return Err(MmError::Target {
@@ -110,6 +120,7 @@ impl ServiceGateway {
             Self::Local {
                 operations,
                 selection,
+                ..
             } => operations.exec(selection, request, cancellation).await,
             Self::Remote { environment } => {
                 environment.exec_on(request, node, cancellation).await
@@ -125,8 +136,30 @@ impl ServiceGateway {
             Self::Local {
                 operations,
                 selection,
+                ..
             } => operations.restart(selection, request).await,
             Self::Remote { environment } => environment.restart(request).await,
+        }
+    }
+
+    /// Replaces a service's containers with new ones from the deployed
+    /// configuration and waits until they are healthy. Volumes stay. On a
+    /// cluster the nodes that run the service recreate it one at a time.
+    pub async fn recreate(&self, request: RestartRequest) -> Result<RestartOutcome, MmError> {
+        ServiceRenewal::Recreate
+            .check(&request)
+            .map_err(|message| MmError::Environment { message })?;
+        match self {
+            Self::Local {
+                operations,
+                selection,
+                deployment,
+            } => {
+                operations
+                    .recreate(selection, request, &deployment()?)
+                    .await
+            }
+            Self::Remote { environment } => environment.recreate(request).await,
         }
     }
 }

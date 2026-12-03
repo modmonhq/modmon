@@ -24,7 +24,7 @@ use crate::domain::mcp::{
     McpServerConfig, McpServiceRestartApplyRequest, McpServiceRestartPlanRequest,
     McpSetupApplyRequest, McpSetupPlanRequest, reject_model_visible_sensitive_fields,
 };
-use crate::domain::observability::OperationCancellation;
+use crate::domain::observability::{OperationCancellation, ServiceRenewal};
 
 const WORKFLOW_DOC: &str = include_str!("../../../../docs/mcp.md");
 const MAX_ACTIVE_REVIEWS: usize = 64;
@@ -44,6 +44,7 @@ enum ReviewKind {
     Job,
     Setup,
     ServiceRestart,
+    ServiceRecreate,
 }
 
 #[derive(Debug, Clone)]

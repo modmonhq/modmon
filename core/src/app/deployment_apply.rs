@@ -36,6 +36,7 @@ mod mutation;
 mod preflight;
 mod prepared;
 mod pull;
+mod recreate;
 mod rollback;
 mod rollout;
 mod scaling;

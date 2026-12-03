@@ -1,5 +1,5 @@
-// What `operate` adds to `view` on a host: restarting a service's
-// containers and running the jobs the deployed configuration declares.
+// What `operate` adds to `view` on a host: restarting or recreating a
+// service's containers and running the jobs the deployed configuration declares.
 // Neither changes what is deployed. Each is audited with its principal,
 // what it acted on, and how it ended.
 
@@ -27,6 +27,16 @@ impl RemoteDaemon {
                 self.forget_restarts(&context.scope, &outcome.identity.service);
                 RemoteResult::Restarted(Box::new(outcome))
             }
+            RemoteMethod::Recreate(request) => {
+                self.require_placed(context, &request.selector.service)?;
+                let recreating = self.use_cases.recreate(context, request);
+                let outcome = self.watched(context, checked()?, timeout, recreating).await?;
+                self.audit_operation(context, "service-recreated", serde_json::json!({
+                    "service": outcome.identity.service, "containers": outcome.containers,
+                }))?;
+                self.forget_restarts(&context.scope, &outcome.identity.service);
+                RemoteResult::Restarted(Box::new(outcome))
+            }
             RemoteMethod::RunJob(mut request) => {
                 self.journal.set_request_phase(context.operation_nonce, "running")?;
                 // A run outlives a client that stops waiting: its container
@@ -49,7 +59,7 @@ impl RemoteDaemon {
             }
             _ => {
                 return Err(MmError::State {
-                    message: "this is no restart or job request".to_owned(),
+                    message: "this is no restart, recreate, or job request".to_owned(),
                 });
             }
         };

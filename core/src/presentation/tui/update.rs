@@ -60,6 +60,7 @@ pub enum Action {
     /// Stop the log or command stream of a closed view.
     CloseStream,
     Restart(ServiceTarget),
+    Recreate(ServiceTarget),
     /// Check the status of other environments.
     CheckEnvironments(Vec<String>),
     SwitchEnvironment(String),
@@ -341,6 +342,7 @@ fn services_action(model: &mut Model, code: KeyCode) -> Option<Action> {
         KeyCode::Char('l') => ServiceAction::Logs,
         KeyCode::Char('x') => ServiceAction::Run,
         KeyCode::Char('r') => ServiceAction::Restart,
+        KeyCode::Char('R') => ServiceAction::Recreate,
         KeyCode::Char('v') => ServiceAction::Variables,
         _ => return None,
     };

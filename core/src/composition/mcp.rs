@@ -582,7 +582,7 @@ impl McpUseCases for McpApplicationAdapter {
     async fn plan_service_restart(
         &self,
         context: &McpRequestContext,
-        service: &str,
+        service: (&str, crate::domain::observability::ServiceRenewal),
     ) -> Result<crate::domain::mcp::McpServiceRestartPlan, MmError> {
         self.plan_restart(context, service).await
     }
@@ -590,7 +590,7 @@ impl McpUseCases for McpApplicationAdapter {
     async fn apply_service_restart(
         &self,
         context: &McpRequestContext,
-        service: &str,
+        service: (&str, crate::domain::observability::ServiceRenewal),
         plan_hash: &str,
     ) -> Result<crate::domain::observability::RestartOutcome, MmError> {
         self.apply_restart(context, service, plan_hash).await

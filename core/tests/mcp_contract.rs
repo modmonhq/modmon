@@ -764,6 +764,7 @@ fn applying_a_deployment_runs_to_its_end_and_every_other_call_keeps_its_bound() 
         "job_apply",
         "setup_apply",
         "service_restart_apply",
+        "service_recreate_apply",
     ] {
         assert_eq!(config.call_bound(operation), None, "{operation}");
     }
@@ -775,6 +776,7 @@ fn applying_a_deployment_runs_to_its_end_and_every_other_call_keeps_its_bound() 
         "read",
         "setup_plan",
         "service_restart_plan",
+        "service_recreate_plan",
     ] {
         assert_eq!(config.call_bound(operation), bound, "{operation}");
     }

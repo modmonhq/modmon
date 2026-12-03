@@ -17,6 +17,7 @@ mod model;
 mod ops;
 mod panel;
 mod provider;
+mod renewal;
 mod review;
 mod service_nodes;
 mod session;
@@ -45,6 +46,7 @@ use zeroize::Zeroizing;
 use crate::domain::ca::LocalCaStatus;
 use crate::domain::environment::EnvironmentStatusSnapshot;
 use crate::domain::error::MmError;
+use crate::domain::observability::ServiceRenewal;
 use crate::domain::service_stack::ServiceStackStatus;
 use crate::domain::workspace::WorkspaceSnapshot;
 use crate::presentation::tui::model::{Model, ModelInput};
@@ -156,7 +158,11 @@ fn apply_service_action(
         Action::CloseStream => use_cases.operations.close_stream(),
         Action::Restart(target) => {
             model.restarting.push(target.label.clone());
-            use_cases.operations.restart(target);
+            use_cases.operations.renew(target, ServiceRenewal::Restart);
+        }
+        Action::Recreate(target) => {
+            model.restarting.push(target.label.clone());
+            use_cases.operations.renew(target, ServiceRenewal::Recreate);
         }
         Action::Stage(request) => use_cases.operations.stage(request.edit()),
         Action::CheckEnvironments(environments) => use_cases
@@ -325,6 +331,7 @@ async fn apply_mount(
         | Action::RunCommand { .. }
         | Action::CloseStream
         | Action::Restart(_)
+        | Action::Recreate(_)
         | Action::CheckEnvironments(_)
         | Action::SwitchEnvironment(_)
         | Action::CancelSwitch

@@ -203,7 +203,7 @@ fn method_capability(method: &RemoteMethod) -> (Capability, Option<&str>) {
             (Capability::new(A::TargetAdmin, R::Target), None)
         }
         // What `operate` adds to `view`: restarts and the declared jobs.
-        RemoteMethod::Restart(request) => (
+        RemoteMethod::Restart(request) | RemoteMethod::Recreate(request) => (
             Capability::new(A::Restart, R::Service),
             Some(request.selector.service.as_str()),
         ),
@@ -273,7 +273,7 @@ fn bind_principal(method: &mut RemoteMethod, principal: &str) {
             request.approval.principal = principal.to_owned();
             request.approval.source = "authenticated-ssh-relay".to_owned();
         }
-        RemoteMethod::Restart(request) => {
+        RemoteMethod::Restart(request) | RemoteMethod::Recreate(request) => {
             request.approval.principal = principal.to_owned();
             request.approval.source = "authenticated-ssh-relay".to_owned();
         }

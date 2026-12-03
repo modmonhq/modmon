@@ -34,6 +34,7 @@ impl RemoteMethod {
             Self::DeleteVolume { .. } => "delete_volume",
             Self::Deliver(_) => "deliver",
             Self::Restart(_) => "restart",
+            Self::Recreate(_) => "recreate",
             Self::RunJob(_) => "run_job",
             Self::JobRuns(_) => "job_runs",
             Self::Cancel { .. } => "cancel",
@@ -66,6 +67,7 @@ impl RemoteMethod {
             | Self::DeleteVolume { .. }
             | Self::Deliver(_)
             | Self::Restart(_)
+            | Self::Recreate(_)
             | Self::RunJob(_)
             | Self::StageValues(_)
             | Self::StoreRestore(_)

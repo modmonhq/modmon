@@ -708,6 +708,14 @@ impl crate::app::ports::RemoteUseCases for DaemonUseCaseAdapter {
         self.restart_here(scope, root, request).await
     }
 
+    async fn recreate(
+        &self,
+        context: &crate::app::ports::RemoteRequestContext,
+        request: crate::domain::observability::RestartRequest,
+    ) -> Result<crate::domain::observability::RestartOutcome, MmError> {
+        self.recreate_here(context, request).await
+    }
+
     async fn run_job(
         &self,
         context: &crate::app::ports::RemoteRequestContext,

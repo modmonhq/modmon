@@ -1,5 +1,6 @@
 use super::*;
 
+mod renewal;
 mod resources;
 
 pub(super) fn generated_tool_schema() -> serde_json::Value {
@@ -30,7 +31,7 @@ impl McpServer {
         }
     }
 
-    /// Call this first. Lists the project's environments and what you may do in each: a level (view, operate, deploy), the services you may exec in, and under allows every action the grant covers (operate adds job_run and service_restart). Anything outside the grant returns MM_AGENT_HANDOFF with the exact command for the user to run.
+    /// Call this first. Lists the project's environments and what you may do in each: a level (view, operate, deploy), the services you may exec in, and under allows every action the grant covers (operate adds job_run and service_restart, which covers recreating a service too). Anything outside the grant returns MM_AGENT_HANDOFF with the exact command for the user to run.
     #[tool(name = "mm_access")]
     pub(super) async fn access(&self) -> CallToolResult {
         let request_id = uuid::Uuid::new_v4();
@@ -660,37 +661,7 @@ impl McpServer {
         &self,
         Parameters(request): Parameters<McpServiceRestartPlanRequest>,
     ) -> CallToolResult {
-        let commands = || restart_commands(&request.scope.environment, &request.service);
-        let context = match self
-            .authorize(
-                ("service_restart_plan", false),
-                &request.scope,
-                (AgentAction::Plan, None),
-                commands,
-            )
-            .await
-        {
-            Ok(context) => context,
-            Err(refusal) => return refusal,
-        };
-        let semantic = request_hash(&(&context.scope, &request.service));
-        let result = self
-            .bounded(
-                self.use_cases
-                    .plan_service_restart(&context, &request.service),
-            )
-            .await
-            .and_then(|plan| {
-                let plan_hash = direct_plan_hash(&plan)?;
-                self.review(
-                    &context,
-                    (ReviewKind::ServiceRestart, AgentAction::ServiceRestart),
-                    (plan_hash, semantic),
-                    plan,
-                    commands(),
-                )
-            });
-        self.complete(&context, "service_restart_plan", false, None, result)
+        self.renewal_plan(request, ServiceRenewal::Restart).await
     }
 
     /// Restart the service you just reviewed, with the same service, the plan's token, and the confirmation apply:<plan_hash>. Needs level operate. It runs until the service is healthy again and returns the containers it restarted; a service that changed since the plan is refused, so plan again.
@@ -699,46 +670,24 @@ impl McpServer {
         &self,
         Parameters(request): Parameters<McpServiceRestartApplyRequest>,
     ) -> CallToolResult {
-        let context = match self
-            .authorize(
-                ("service_restart_apply", true),
-                &request.scope,
-                (AgentAction::ServiceRestart, None),
-                || restart_commands(&request.scope.environment, &request.service),
-            )
-            .await
-        {
-            Ok(context) => context,
-            Err(refusal) => return refusal,
-        };
-        let plan_hash = request.plan_hash.clone();
-        let semantic = request_hash(&(&context.scope, &request.service));
-        let reviewed = self.consume_review(
-            ReviewKind::ServiceRestart,
-            &plan_hash,
-            &request.approval_token,
-            &request.confirmation,
-            &semantic,
-        );
-        let result = match reviewed
-            .and_then(|()| self.begin_mutation(&context, "service_restart_apply", &plan_hash))
-        {
-            Ok(()) => {
-                self.bounded_as(
-                    "service_restart_apply",
-                    self.use_cases
-                        .apply_service_restart(&context, &request.service, &plan_hash),
-                )
-                .await
-            }
-            Err(error) => Err(error),
-        };
-        self.complete(
-            &context,
-            "service_restart_apply",
-            true,
-            Some(&plan_hash),
-            result,
-        )
+        self.renewal_apply(request, ServiceRenewal::Restart).await
+    }
+
+    /// Review a recreate of one service, as `mm service recreate SERVICE` makes it: its containers are replaced by new ones from the deployed configuration, without a deployment, and volumes are kept. Use it when a restart does not help, such as a container whose security profile, mount, or runtime broke. Returns the service, the target and runtime, and the containers (on a cluster, the nodes) it replaces. Planning is read-only.
+    #[tool(name = "mm_service_recreate_plan")]
+    pub(super) async fn service_recreate_plan(
+        &self,
+        Parameters(request): Parameters<McpServiceRestartPlanRequest>,
+    ) -> CallToolResult {
+        self.renewal_plan(request, ServiceRenewal::Recreate).await
+    }
+
+    /// Recreate the service you just reviewed, with the same service, the plan's token, and the confirmation apply:<plan_hash>. Needs level operate. It runs until the new containers are healthy and returns them; a service that changed since the plan is refused, so plan again.
+    #[tool(name = "mm_service_recreate_apply")]
+    pub(super) async fn service_recreate_apply(
+        &self,
+        Parameters(request): Parameters<McpServiceRestartApplyRequest>,
+    ) -> CallToolResult {
+        self.renewal_apply(request, ServiceRenewal::Recreate).await
     }
 }

@@ -444,6 +444,8 @@ impl RuntimeOperationAuthorizer for LocalRuntimeOperationAuthorizer {
 
 #[path = "observability/logs.rs"]
 mod logs;
+#[path = "observability/recreate.rs"]
+mod recreate;
 #[path = "observability/restart.rs"]
 mod restart;
 pub use restart::DrainedRestart;

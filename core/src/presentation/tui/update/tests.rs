@@ -413,7 +413,7 @@ fn service_rows_nest_containers_and_actions_target_the_selected_row()
         menu.as_ref().map(|menu| menu.target.label.as_str()),
         Some("web")
     );
-    assert_eq!(menu.map(|menu| menu.items.len()), Some(4));
+    assert_eq!(menu.map(|menu| menu.items.len()), Some(5));
     assert_eq!(press(&mut model, KeyCode::Char('2')), Action::None);
     assert_eq!(model.tab, Tab::Services, "the menu captures keys");
     press(&mut model, KeyCode::Esc);
@@ -496,7 +496,27 @@ fn service_rows_nest_containers_and_actions_target_the_selected_row()
         model.confirm.as_ref().map(|confirm| confirm.destructive),
         Some(true)
     );
-    assert_eq!(press(&mut model, KeyCode::Enter), Action::Restart(web));
+    assert_eq!(
+        press(&mut model, KeyCode::Enter),
+        Action::Restart(web.clone())
+    );
+    assert_eq!(press(&mut model, KeyCode::Char('R')), Action::None);
+    assert_eq!(
+        model.confirm.as_ref().map(|confirm| confirm.accept),
+        Some("recreate")
+    );
+    assert_eq!(press(&mut model, KeyCode::Enter), Action::Recreate(web));
+    model.scroll = 2;
+    assert_eq!(press(&mut model, KeyCode::Char('R')), Action::None);
+    assert!(model.confirm.is_none());
+    assert!(
+        model
+            .notice
+            .as_ref()
+            .is_some_and(|notice| notice.text.contains("select the service's row")),
+        "a replica's row cannot be recreated alone"
+    );
+    model.scroll = 0;
 
     press(&mut model, KeyCode::Char(' '));
     assert_eq!(model.selectable_rows(), 10, "web is folded");
@@ -557,7 +577,7 @@ fn remote_environments_explain_what_they_cannot_do() -> Result<(), serde_json::E
             .map(|item| item.disabled.is_some())
             .collect::<Vec<_>>()
     });
-    assert_eq!(disabled, Some(vec![false, false, false, false]));
+    assert_eq!(disabled, Some(vec![false, false, false, false, false]));
     press(&mut model, KeyCode::Esc);
     assert!(matches!(
         press(&mut model, KeyCode::Char('l')),

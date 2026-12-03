@@ -366,7 +366,7 @@ impl McpUseCases for FakeUseCases {
     async fn plan_service_restart(
         &self,
         context: &McpRequestContext,
-        service: &str,
+        (service, _): (&str, crate::domain::observability::ServiceRenewal),
     ) -> Result<McpServiceRestartPlan, MmError> {
         Ok(McpServiceRestartPlan {
             plan_hash: "f".repeat(64),
@@ -386,7 +386,7 @@ impl McpUseCases for FakeUseCases {
     async fn apply_service_restart(
         &self,
         context: &McpRequestContext,
-        service: &str,
+        (service, _): (&str, crate::domain::observability::ServiceRenewal),
         _plan_hash: &str,
     ) -> Result<RestartOutcome, MmError> {
         context.require(AgentAction::ServiceRestart, None)?;
@@ -1136,6 +1136,8 @@ fn tool_schema_snapshot_is_versioned_and_has_no_shell_surface() {
             "mm_job_plan",
             "mm_logs",
             "mm_read",
+            "mm_service_recreate_apply",
+            "mm_service_recreate_plan",
             "mm_service_restart_apply",
             "mm_service_restart_plan",
             "mm_setup_apply",
@@ -1148,7 +1150,7 @@ fn tool_schema_snapshot_is_versioned_and_has_no_shell_surface() {
     let canonical = serde_json::to_vec(&snapshot).unwrap_or_default();
     let digest = blake3::hash(&canonical).to_hex().to_string();
     assert_eq!(
-        digest, "32fa0c0dc3842a7e6f765c4bfd5a285a64d42b9daed04bf86d0582ea01aae3f8",
+        digest, "46b1517a99fdf0748594deea1947f865cc6b1e4bde77b456018978853e8d4c82",
         "the tool contract changed; bump MCP_TOOL_SCHEMA_VERSION if it is incompatible"
     );
     let text = String::from_utf8_lossy(&canonical).to_ascii_lowercase();

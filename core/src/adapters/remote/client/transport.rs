@@ -508,6 +508,24 @@ impl RemoteTransport for SshRemoteTransport {
         }
     }
 
+    async fn recreate(
+        &self,
+        scope: RemoteScope,
+        request: RestartRequest,
+    ) -> Result<RestartOutcome, MmError> {
+        match self
+            .unary(
+                scope,
+                RemoteMethod::Recreate(request),
+                Duration::from_millis(RESTART_REQUEST_TIMEOUT_MS),
+            )
+            .await?
+        {
+            RemoteResult::Restarted(outcome) => Ok(*outcome),
+            _ => Err(protocol("remote recreate returned another result type")),
+        }
+    }
+
     async fn run_job(
         &self,
         scope: RemoteScope,

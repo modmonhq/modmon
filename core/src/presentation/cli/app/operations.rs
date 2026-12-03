@@ -1,10 +1,11 @@
 use super::*;
 use crate::domain::observability::{
-    ExecRequest, LogRequest, OperationCancellation, RestartRequest, ServiceSelector,
+    ExecRequest, LogRequest, OperationCancellation, RestartRequest, ServiceRenewal, ServiceSelector,
 };
 
-/// Logs, commands, and restarts for the TUI: the same requests through the
-/// same gateway as `mm service logs`, `exec`, and `restart`.
+/// Logs, commands, restarts, and recreates for the TUI: the same requests
+/// through the same gateway as `mm service logs`, `exec`, `restart`, and
+/// `recreate`.
 pub(super) struct ServiceOperations {
     pub(super) reads: Arc<super::Reads>,
 }
@@ -88,6 +89,17 @@ impl tui::ServiceOperations for ServiceOperations {
                 approval: approval("tui", false),
             })
             .await?;
-        Ok(output::restart_summary(&outcome))
+        Ok(output::restart_summary(&outcome, ServiceRenewal::Restart))
+    }
+
+    async fn recreate(&self, target: &tui::ServiceTarget) -> Result<String, MmError> {
+        let outcome = self
+            .gateway()?
+            .recreate(RestartRequest {
+                selector: selector(target),
+                approval: approval("tui", false),
+            })
+            .await?;
+        Ok(output::restart_summary(&outcome, ServiceRenewal::Recreate))
     }
 }

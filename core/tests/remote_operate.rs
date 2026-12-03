@@ -23,7 +23,8 @@ use mm::domain::observability::{
 };
 use mm::domain::placement::{ClusterNodes, services_on_node};
 use mm::domain::remote::{
-    ClusterPlanSeal, NodeFacts, RemoteAccessPlan, RemoteDeploymentPlan, RemoteIdentity, RemoteScope,
+    ClusterPlanSeal, NodeFacts, RemoteAccessPlan, RemoteDeploymentPlan, RemoteIdentity,
+    RemoteScope, UPGRADE_REQUIRED_CODE, request_not_understood,
 };
 use mm::domain::runtime::{RuntimeKind, ServiceIdentity};
 use mm::domain::scheduler::{
@@ -120,6 +121,35 @@ impl RemoteTransport for Node {
                 service: request.selector.service,
             },
             containers: vec![format!("{}-web-1", self.name)],
+            rolling: false,
+            nodes: Vec::new(),
+        })
+    }
+
+    async fn recreate(
+        &self,
+        scope: RemoteScope,
+        request: RestartRequest,
+    ) -> Result<RestartOutcome, MmError> {
+        if self.fails {
+            return Err(MmError::Remote {
+                code: UPGRADE_REQUIRED_CODE,
+                message: request_not_understood("recreate", "0.1.4", "0.1.5"),
+            });
+        }
+        record(&self.journal, format!("{} recreate begins", self.name));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        record(&self.journal, format!("{} recreate healthy", self.name));
+        Ok(RestartOutcome {
+            runtime: scope.runtime,
+            identity: ServiceIdentity {
+                project_id: scope.project_id,
+                environment: scope.environment,
+                stack: "app".to_owned(),
+                module: Some("shop".to_owned()),
+                service: request.selector.service,
+            },
+            containers: vec![format!("{}-web-2", self.name)],
             rolling: false,
             nodes: Vec::new(),
         })
@@ -445,6 +475,69 @@ async fn a_cancelled_restart_ends_as_cancelled() -> TestResult {
     assert!(message.contains("node 'app-1'"), "{message}");
     assert!(message.contains("Not restarted: app-2"), "{message}");
     assert!(!message.contains("runtime response"), "{message}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_service_is_recreated_on_one_node_at_a_time_each_healthy_before_the_next() -> TestResult {
+    let (environment, journal) = cluster(None)?;
+    let outcome = environment.recreate(restart_web()).await?;
+    assert_eq!(
+        calls(&journal),
+        [
+            "app-1 recreate begins",
+            "app-1 recreate healthy",
+            "app-2 recreate begins",
+            "app-2 recreate healthy",
+        ],
+        "db-1 does not run web, and app-2 waits for app-1"
+    );
+    assert_eq!(outcome.nodes, ["app-1", "app-2"]);
+    assert_eq!(outcome.containers, ["app-1-web-2", "app-2-web-2"]);
+    assert!(outcome.rolling);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_node_whose_mmd_cannot_recreate_stops_the_recreate_and_names_the_upgrade() -> TestResult {
+    let (environment, journal) = cluster(Some("app-2"))?;
+    let Err(error) = environment.recreate(restart_web()).await else {
+        return Err("a recreate on an older mmd succeeded".into());
+    };
+    assert_eq!(error.code(), UPGRADE_REQUIRED_CODE, "{error}");
+    let message = error.to_string();
+    assert!(message.contains("node 'app-2'"), "{message}");
+    assert!(
+        message.contains("`recreate`") && message.contains("mm target setup plan --upgrade"),
+        "{message}"
+    );
+    assert!(
+        message.contains("Recreated and healthy before it: app-1"),
+        "{message}"
+    );
+    assert_eq!(
+        calls(&journal),
+        ["app-1 recreate begins", "app-1 recreate healthy"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_recreate_names_no_single_container() -> TestResult {
+    let (environment, journal) = cluster(None)?;
+    let mut request = restart_web();
+    request.selector.container = Some("app-1-web-1".to_owned());
+    let gateway = mm::app::ServiceGateway::Remote {
+        environment: Box::new(environment),
+    };
+    let Err(error) = gateway.recreate(request).await else {
+        return Err("a recreate of one container was sent".into());
+    };
+    assert!(
+        error.to_string().contains("`mm service recreate web`"),
+        "{error}"
+    );
+    assert!(calls(&journal).is_empty());
     Ok(())
 }
 

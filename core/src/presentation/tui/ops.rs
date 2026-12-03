@@ -8,7 +8,9 @@ use tokio::task::AbortHandle;
 
 use crate::app::ports::{ExecStream, LogStream};
 use crate::domain::error::MmError;
-use crate::domain::observability::{ExecEvent, ExecOutputSource, LogRecord, LogSource};
+use crate::domain::observability::{
+    ExecEvent, ExecOutputSource, LogRecord, LogSource, ServiceRenewal,
+};
 use crate::presentation::output::{LogLines, error_line};
 use crate::presentation::tui::model::{Model, Notice};
 use crate::presentation::tui::panel::{LogLine, Panel, StreamState};
@@ -39,6 +41,13 @@ pub trait ServiceOperations: Send + Sync {
     async fn exec(&self, target: &ServiceTarget, argv: Vec<String>) -> Result<ExecStream, MmError>;
     /// Restarts the target and returns a one-line summary.
     async fn restart(&self, target: &ServiceTarget) -> Result<String, MmError>;
+    /// Replaces the target service's containers with new ones from the
+    /// deployed configuration and returns a one-line summary.
+    async fn recreate(&self, target: &ServiceTarget) -> Result<String, MmError> {
+        Err(MmError::Environment {
+            message: format!("{} cannot be recreated from here", target.label),
+        })
+    }
     /// What a remote environment's hosts hold and have staged; `None` for
     /// an environment on this machine.
     async fn host_values(&self) -> Result<Option<crate::domain::staged::RemoteValues>, MmError> {
@@ -76,6 +85,7 @@ pub enum OperationEvent {
     },
     Restarted {
         label: String,
+        renewal: ServiceRenewal,
         result: Result<String, String>,
     },
     Staged(Result<String, String>),
@@ -211,18 +221,20 @@ impl OperationRunner {
         });
     }
 
-    pub(super) fn restart(&self, target: ServiceTarget) {
+    pub(super) fn renew(&self, target: ServiceTarget, renewal: ServiceRenewal) {
         let operations = Arc::clone(&self.operations);
         let sender = self.sender.clone();
         tokio::spawn(async move {
-            let result = operations
-                .restart(&target)
-                .await
-                .map_err(|error| error_line(&error));
+            let result = match renewal {
+                ServiceRenewal::Restart => operations.restart(&target).await,
+                ServiceRenewal::Recreate => operations.recreate(&target).await,
+            }
+            .map_err(|error| error_line(&error));
             report(
                 &sender,
                 OperationEvent::Restarted {
                     label: target.label,
+                    renewal,
                     result,
                 },
             );
@@ -292,11 +304,17 @@ pub(super) fn apply_event(model: &mut Model, event: OperationEvent) {
             model.remote_values = Some(*values);
             model.clamp_selection();
         }
-        OperationEvent::Restarted { label, result } => {
+        OperationEvent::Restarted {
+            label,
+            renewal,
+            result,
+        } => {
             model.restarting.retain(|current| current != &label);
             model.notice = Some(match result {
                 Ok(summary) => Notice::success(summary),
-                Err(error) => Notice::error(format!("Restarting {label} failed: {error}")),
+                Err(error) => {
+                    Notice::error(format!("{} {label} failed: {error}", renewal.doing_title()))
+                }
             });
         }
     }
@@ -503,7 +521,7 @@ mod tests {
 
         for (service, kind) in [("api", NoticeKind::Success), ("missing", NoticeKind::Error)] {
             model.restarting.push(service.to_owned());
-            runner.restart(target(service));
+            runner.renew(target(service), ServiceRenewal::Restart);
             drain(&mut model, &mut events, |event| {
                 matches!(event, OperationEvent::Restarted { .. })
             })
