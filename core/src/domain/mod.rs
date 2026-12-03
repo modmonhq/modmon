@@ -29,6 +29,7 @@ pub mod forward;
 pub mod gate;
 pub mod hardening;
 pub mod healing;
+pub mod host_disk;
 pub mod host_ingress;
 pub mod host_policy;
 pub mod ingress;

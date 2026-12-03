@@ -63,9 +63,7 @@ impl ProjectRepositories {
     /// `<projects_root>/<id>/<env>/<sha12>`: one immutable tree per commit.
     #[must_use]
     pub fn checkout_path(&self, project: ProjectId, environment: &str, commit: &str) -> PathBuf {
-        self.projects_root
-            .join(project.0.to_string())
-            .join(environment)
+        self.environment_trees(project, environment)
             .join(commit.get(..12).unwrap_or(commit))
     }
 
@@ -73,12 +71,14 @@ impl ProjectRepositories {
     /// environment's deploy-from rule when it was made.
     #[must_use]
     pub fn checkouts(&self, project: ProjectId, environment: &str) -> Vec<PathBuf> {
-        checkouts_in(
-            &self
-                .projects_root
-                .join(project.0.to_string())
-                .join(environment),
-        )
+        checkouts_in(&self.environment_trees(project, environment))
+    }
+
+    /// `<projects_root>/<id>/<env>`, where the environment's trees are.
+    pub(super) fn environment_trees(&self, project: ProjectId, environment: &str) -> PathBuf {
+        self.projects_root
+            .join(project.0.to_string())
+            .join(environment)
     }
 
     /// Fetches every branch of the origin into the bare mirror.
@@ -219,15 +219,8 @@ impl ProjectRepositories {
         commit: &str,
     ) -> Result<PathBuf, MmError> {
         let target = self.checkout_path(project, environment, commit);
-        if target.join(CHECKOUT_MARKER).is_file() {
-            let recorded = std::fs::read_to_string(target.join(CHECKOUT_MARKER))
-                .map_err(|source| io("reading the checkout marker", &target, source))?;
-            if recorded.trim() == commit {
-                return Ok(target);
-            }
-            return Err(MmError::Security {
-                message: format!("{} belongs to another commit", target.display()),
-            });
+        if reuse(&target, commit)? {
+            return Ok(target);
         }
         let mirror = self.mirror(project);
         let tree = self
@@ -466,6 +459,50 @@ fn unpack_checkout(reader: impl std::io::Read, destination: &Path) -> std::io::R
     archive.unpack(destination)
 }
 
+/// Held while a tree is found in use and while one is taken away, so a
+/// prune never takes a tree a plan just took up.
+static TREES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(super) fn trees_held() -> std::sync::MutexGuard<'static, ()> {
+    TREES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Whether `target` holds `commit` already; it is then marked as just used.
+fn reuse(target: &Path, commit: &str) -> Result<bool, MmError> {
+    let _held = trees_held();
+    let marker = target.join(CHECKOUT_MARKER);
+    let recorded = match std::fs::read_to_string(&marker) {
+        Ok(recorded) => recorded,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => return Err(io("reading the checkout marker", target, source)),
+    };
+    if recorded.trim() != commit {
+        return Err(MmError::Security {
+            message: format!("{} belongs to another commit", target.display()),
+        });
+    }
+    mark_used(&marker);
+    Ok(true)
+}
+
+/// Marks a tree as just used: a prune leaves a tree used recently.
+pub(super) fn touch_tree(tree: &Path) {
+    let _held = trees_held();
+    mark_used(&tree.join(CHECKOUT_MARKER));
+}
+
+fn mark_used(marker: &Path) {
+    let touched = std::fs::File::options()
+        .write(true)
+        .open(marker)
+        .and_then(|file| file.set_modified(std::time::SystemTime::now()));
+    if let Err(error) = touched {
+        tracing::debug!(%error, path = %marker.display(), "could not mark a commit tree as used");
+    }
+}
+
 fn io(context: &str, path: &Path, source: std::io::Error) -> MmError {
     MmError::Io {
         context: format!("{context} {}", path.display()),
@@ -477,7 +514,8 @@ fn io(context: &str, path: &Path, source: std::io::Error) -> MmError {
 #[path = "git_tests.rs"]
 mod tests;
 
-/// The complete checkouts in an environment's directory, newest first.
+/// The complete checkouts in an environment's directory, newest first:
+/// not one being exported or removed.
 #[must_use]
 pub fn checkouts_in(directory: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(directory) else {
@@ -485,6 +523,7 @@ pub fn checkouts_in(directory: &Path) -> Vec<PathBuf> {
     };
     let mut found = entries
         .filter_map(Result::ok)
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
         .filter_map(|entry| {
             let marker = entry.path().join(CHECKOUT_MARKER);
             let modified = std::fs::metadata(&marker)

@@ -264,6 +264,10 @@ impl crate::app::ports::RemoteUseCases for DaemonUseCaseAdapter {
         Some(self.engine.facts(runtime).await)
     }
 
+    async fn paths_in_use(&self, root: &Path) -> Option<Vec<PathBuf>> {
+        super::engine_api::paths_in_use(root).await
+    }
+
     async fn secret_store(
         &self,
         scope: &crate::domain::remote::RemoteScope,

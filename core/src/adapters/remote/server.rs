@@ -19,6 +19,7 @@ include!("server/deliver.rs");
 include!("server/operate.rs");
 include!("server/values.rs");
 include!("server/after.rs");
+include!("server/prune.rs");
 include!("server/root_sync.rs");
 include!("server/support.rs");
 include!("server/tests_module.rs");

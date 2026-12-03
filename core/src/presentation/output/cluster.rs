@@ -411,6 +411,30 @@ pub(crate) fn access_outcome(change: Option<&AccessChange>) -> String {
     })
 }
 
+/// The lines under a node in `mm target nodes`: the address the repo has
+/// for it, why it is not ready, its rollout, and a disk nearly full.
+fn node_notes(node: &NodeReport) -> Vec<String> {
+    let mut notes = Vec::new();
+    if let Some(repo) = &node.repo_address {
+        notes.push(format!("this device's address; targets.yaml says {repo}"));
+    }
+    notes.extend(node.problem.clone());
+    if let Some(rollout) = node.rollout_summary() {
+        notes.push(format!("{rollout}; `mm deploy status` shows where it is"));
+    }
+    let disks = node
+        .daemon
+        .as_ref()
+        .map(|daemon| daemon.disks.as_slice())
+        .unwrap_or_default();
+    notes.extend(
+        crate::domain::host_disk::disk_warnings(disks)
+            .into_iter()
+            .map(|line| format!("{line}; `mm doctor` says what to do")),
+    );
+    notes
+}
+
 /// `mm target nodes`: every node, reachable or not, and why not; then the
 /// addresses of the networks that span the nodes, when the target has any.
 pub(crate) fn write_node_reports(
@@ -479,23 +503,8 @@ pub(crate) fn write_node_reports(
             })
         )
         .map_err(output_error)?;
-        if let Some(repo) = &node.repo_address {
-            writeln!(
-                writer,
-                "      this device's address; targets.yaml says {}",
-                terminal_safe(repo)
-            )
-            .map_err(output_error)?;
-        }
-        if let Some(problem) = &node.problem {
-            writeln!(writer, "      {}", terminal_safe(problem)).map_err(output_error)?;
-        }
-        if let Some(rollout) = node.rollout_summary() {
-            writeln!(
-                writer,
-                "      {rollout}; `mm deploy status` shows where it is"
-            )
-            .map_err(output_error)?;
+        for note in node_notes(node) {
+            writeln!(writer, "      {}", terminal_safe(&note)).map_err(output_error)?;
         }
     }
     for line in super::address_table::address_table_lines(addresses, nodes) {

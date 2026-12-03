@@ -99,6 +99,10 @@ pub struct DaemonHealth {
     pub operations: Vec<OperationInFlight>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub late_children: Vec<LateChild>,
+    /// The filesystems of the host's root, mm's state, and the commit
+    /// trees; empty from an `mmd` older than 0.1.5.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disks: Vec<crate::domain::host_disk::DiskSpace>,
 }
 
 /// What `mm deploy cancel` did on one host.
@@ -189,8 +193,8 @@ pub const STUCK_AFTER_MS: i64 = 120_000;
 pub const RECENT_START_MS: i64 = 15 * 60 * 1_000;
 
 /// What `mm doctor` says about one node's daemon: parts that do not
-/// answer, a recent restart, operations in flight and stuck ones, and
-/// child processes still there after their deadline.
+/// answer, a recent restart, operations in flight and stuck ones, child
+/// processes still there after their deadline, and a disk nearly full.
 #[must_use]
 pub fn daemon_diagnostics(
     node: &str,
@@ -267,5 +271,9 @@ pub fn daemon_diagnostics(
             ),
         );
     }
+    found.extend(crate::domain::host_disk::disk_diagnostics(
+        node,
+        &health.disks,
+    ));
     found
 }

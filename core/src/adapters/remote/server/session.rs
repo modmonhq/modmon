@@ -95,6 +95,8 @@ impl RemoteDaemon {
         if let Some(healing) = shared.healing.clone() {
             tokio::spawn(healing.run(Arc::clone(&shared) as Arc<dyn crate::adapters::healing::HealHost>));
         }
+        let pruning = Arc::clone(&shared);
+        tokio::spawn(async move { pruning.prune_commit_trees().await });
         loop {
             let (stream, _) = listener.accept().await.map_err(|source| MmError::Io {
                 context: "accepting a remote daemon Unix client".to_owned(),

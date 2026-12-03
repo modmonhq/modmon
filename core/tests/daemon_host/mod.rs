@@ -97,6 +97,9 @@ pub struct Handlers {
     pub live: std::sync::Mutex<Vec<String>>,
     /// What `engine` says about the host's engine; nothing by default.
     pub engine: std::sync::Mutex<Option<mm::domain::remote::EngineFacts>>,
+    /// The paths containers use, as the engine says; `None` when it does
+    /// not answer.
+    pub in_use: std::sync::Mutex<Option<Vec<PathBuf>>>,
 }
 
 impl Handlers {
@@ -140,6 +143,21 @@ impl RemoteUseCases for UseCases {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    async fn paths_in_use(&self, root: &Path) -> Option<Vec<PathBuf>> {
+        let in_use = self
+            .0
+            .in_use
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        Some(
+            in_use?
+                .into_iter()
+                .filter(|path| path.starts_with(root))
+                .collect(),
+        )
     }
 
     async fn status(&self, context: &RemoteRequestContext) -> Result<WorkspaceSnapshot, MmError> {

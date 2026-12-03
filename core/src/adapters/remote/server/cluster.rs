@@ -521,7 +521,10 @@ impl RemoteDaemon {
             deployed,
             rollout,
             engine: self.use_cases.engine(runtime).await,
-            daemon: Some(self.daemon_health()?),
+            daemon: Some(crate::domain::rollout::DaemonHealth {
+                disks: self.disk_space().await,
+                ..self.daemon_health()?
+            }),
             secret_store: self.use_cases.secret_store(scope).await,
             rollout_steps: crate::domain::rollout::NEWER_ROLLOUT_STEPS.map(str::to_owned).to_vec(),
         };
@@ -541,6 +544,7 @@ impl RemoteDaemon {
             not_answering,
             operations: self.all_operations(),
             late_children: crate::adapters::process::late_children(now_unix_ms()?),
+            disks: Vec::new(),
         })
     }
 }

@@ -186,3 +186,35 @@ pub async fn engine_version(api: &EngineApi) -> Result<String, MmError> {
         version["GitCommit"].as_str().unwrap_or("unknown"),
     ))
 }
+
+/// The paths under `root` that a container the engine has, other than an
+/// exited one, mounts or runs its Compose project from.
+pub async fn paths_in_use(
+    api: &EngineApi,
+    root: &std::path::Path,
+) -> Result<Vec<std::path::PathBuf>, MmError> {
+    let inspected = inspected_containers(api, &serde_json::json!({})).await?;
+    Ok(inspected
+        .iter()
+        .filter(|container| {
+            !matches!(
+                container["State"]["Status"].as_str(),
+                Some("exited" | "dead" | "stopped")
+            )
+        })
+        .flat_map(|container| {
+            let mounts = container["Mounts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|mount| mount["Source"].as_str());
+            let directory =
+                container["Config"]["Labels"]["com.docker.compose.project.working_dir"].as_str();
+            mounts
+                .chain(directory)
+                .map(std::path::PathBuf::from)
+                .collect::<Vec<_>>()
+        })
+        .filter(|path| path.starts_with(root))
+        .collect())
+}

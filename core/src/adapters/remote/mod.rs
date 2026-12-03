@@ -12,6 +12,7 @@ mod node_state;
 mod push;
 mod relay;
 mod server;
+mod trees;
 
 pub use access::{
     AccessGuard, AccessSnapshot, DeployedState, HostAccessStore, StoredRollout, load_host_policy,
@@ -33,3 +34,4 @@ pub use relay::{relay_session, serve_stdio_relay};
 pub use server::{
     DaemonIdentity, HOST_ROOT, RemoteDaemon, RootAccessSync, RootAccessSyncRequest, RootSyncedUser,
 };
+pub use trees::remove_trees;
