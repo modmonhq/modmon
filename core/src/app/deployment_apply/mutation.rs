@@ -108,10 +108,9 @@ impl DeploymentService {
         self.ensure_preserved_volumes(target, plan).await?;
         if let Some(ingress) = &plan.static_ingress {
             self.prepare_ingress(target, ingress).await?;
-            self.ports
-                .runtime
-                .apply(&ingress_runtime_target(plan, target, ingress))
-                .await?;
+            let ingress_target = ingress_runtime_target(plan, target, ingress);
+            self.ports.runtime.apply(&ingress_target).await?;
+            self.recreate_apparmor_drift(None, &ingress_target).await?;
             self.ports
                 .verifier
                 .verify_listener(ingress.artifact.manifest.proxy_verify_port)
@@ -221,6 +220,8 @@ impl DeploymentService {
             self.ports.runtime.apply(&runtime_target).await?;
         }
         self.remove_job_only_containers(plan, &runtime_target)
+            .await?;
+        self.recreate_apparmor_drift(Some(plan), &runtime_target)
             .await?;
         drop(up);
         let _health = crate::app::timing::phase_of("stack.health", &stack.stack);

@@ -44,6 +44,10 @@ pub struct EngineFacts {
     /// or refuses to: Docker Engine API 1.44 or later on Linux 5.12 or later.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recursive_read_only: bool,
+    /// The containers that run under an AppArmor profile the kernel has
+    /// not loaded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unloaded_profiles: Vec<super::ContainerProfile>,
 }
 
 /// Whether Docker Engine API `api` on kernel `kernel` mounts a bind
@@ -90,6 +94,7 @@ impl EngineFacts {
             problem,
             apparmor: None,
             recursive_read_only: false,
+            unloaded_profiles: Vec::new(),
         }
     }
 
@@ -134,8 +139,9 @@ impl EngineFacts {
 
 /// What `mm doctor` says about each answering host's engine: one that does
 /// not answer, Podman older than [`PODMAN_MINIMUM`], a Compose provider
-/// other than Docker Compose behind `podman compose`, and an AppArmor
-/// profile that keeps a container's processes from signalling each other.
+/// other than Docker Compose behind `podman compose`, an AppArmor profile
+/// that keeps a container's processes from signalling each other, and
+/// containers whose profile the kernel has not loaded.
 #[must_use]
 pub fn engine_diagnostics(reports: &[NodeReport]) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
@@ -165,6 +171,10 @@ pub fn engine_diagnostics(reports: &[NodeReport]) -> Vec<Diagnostic> {
             );
             continue;
         }
+        diagnostics.extend(super::unloaded_profile_diagnostic(
+            node,
+            &engine.unloaded_profiles,
+        ));
         if engine.runtime != RuntimeKind::PodmanCompose {
             continue;
         }

@@ -499,6 +499,21 @@ impl LocalDeploymentRuntime for PodmanComposeRuntime {
         self.up(target, &[], services, counts).await
     }
 
+    async fn apparmor_drift(
+        &self,
+        target: &RuntimeTarget,
+    ) -> Result<Vec<crate::domain::remote::ProfileDrift>, MmError> {
+        require_local_target(target)?;
+        crate::adapters::runtime::apparmor_drift::drift(self, crate::domain::runtime::RuntimeKind::PodmanCompose, target)
+            .await
+    }
+
+    async fn unloaded_apparmor(
+        &self,
+    ) -> Result<Vec<crate::domain::remote::ContainerProfile>, MmError> {
+        crate::adapters::runtime::apparmor_drift::unloaded(self).await
+    }
+
     async fn start_beside(
         &self,
         target: &RuntimeTarget,

@@ -1,3 +1,4 @@
+mod apparmor_drift;
 mod compose_limit;
 mod convergence;
 mod docker_compose;

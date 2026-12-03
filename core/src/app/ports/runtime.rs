@@ -484,6 +484,23 @@ pub trait LocalDeploymentRuntime: Send + Sync {
             message: "this runtime cannot recreate the containers of a service".to_owned(),
         })
     }
+    /// The services of the target's project whose containers run under
+    /// another AppArmor profile than new ones would get here
+    /// (`domain::remote::profile_drift`). Empty where the kernel does not
+    /// run AppArmor.
+    async fn apparmor_drift(
+        &self,
+        _target: &RuntimeTarget,
+    ) -> Result<Vec<crate::domain::remote::ProfileDrift>, MmError> {
+        Ok(Vec::new())
+    }
+    /// Every container here whose AppArmor profile the kernel has not
+    /// loaded. Empty where the kernel does not run AppArmor.
+    async fn unloaded_apparmor(
+        &self,
+    ) -> Result<Vec<crate::domain::remote::ContainerProfile>, MmError> {
+        Ok(Vec::new())
+    }
 }
 
 #[async_trait]

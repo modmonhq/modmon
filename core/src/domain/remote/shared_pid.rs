@@ -123,7 +123,7 @@ pub fn refuse_unconfined_rendered(
     refuse_unconfined_shared_pid(models)
 }
 
-fn apparmor_option(service: &Value) -> Option<String> {
+pub(super) fn apparmor_option(service: &Value) -> Option<String> {
     service
         .get("security_opt")
         .and_then(Value::as_sequence)?

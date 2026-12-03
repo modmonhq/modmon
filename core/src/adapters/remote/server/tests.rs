@@ -1433,6 +1433,7 @@
             unknown_config_keys: Vec::new(),
             secret_file_owners: Vec::new(),
             healthcheck_arguments: Vec::new(),
+            apparmor_recreates: Vec::new(),
             release: None,
             plan_hash: String::new(),
         };

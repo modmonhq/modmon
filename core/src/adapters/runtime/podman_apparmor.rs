@@ -86,6 +86,24 @@ pub(crate) fn require_shared_pid_confined(target: &RuntimeTarget) -> Result<(), 
     })
 }
 
+/// The profiles the kernel holds, as it lists them; `None` when it does
+/// not run AppArmor or does not let this process read the list.
+pub(crate) fn loaded_profiles() -> Option<String> {
+    if !read(Path::new(ENABLED))?.trim_start().starts_with('Y') {
+        return None;
+    }
+    read(Path::new(LOADED))
+}
+
+/// The profile rootful Podman gives a container that names none (empty for
+/// Podman's own), when the containers.conf loaders of every Podman release
+/// agree on it.
+pub(crate) fn podman_default_profile() -> Option<String> {
+    let [before, merged] =
+        [None, Some((6, 0))].map(|release| container_apparmor(release).map(|found| found.profile));
+    if before == merged { before } else { None }
+}
+
 fn gives_mm_profile() -> bool {
     [None, Some((6, 0))].into_iter().any(|release| {
         container_apparmor(release).is_some_and(|apparmor| apparmor.profile == MM_CONTAINER_PROFILE)

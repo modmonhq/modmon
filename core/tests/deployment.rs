@@ -1834,6 +1834,45 @@ async fn applies_a_reviewed_local_deployment_and_journals_success()
 }
 
 #[tokio::test]
+async fn a_service_under_another_apparmor_profile_is_recreated_and_the_plan_says_so()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new(false)?;
+    let drift = mm::domain::remote::ProfileDrift {
+        stack: "app".to_owned(),
+        service: "web".to_owned(),
+        recorded: "old-profile".to_owned(),
+        expected: "mm-containers".to_owned(),
+    };
+    fixture
+        .runtime
+        .apparmor_drift
+        .lock()
+        .map_err(|_| "poisoned")?
+        .push(drift.clone());
+    let plan = fixture.service.plan(&fixture.selection).await?;
+    assert_eq!(plan.apparmor_recreates, [drift]);
+    let mut unseen = plan.clone();
+    unseen.apparmor_recreates.clear();
+    assert_eq!(unseen.canonical_hash()?, plan.plan_hash);
+
+    fixture
+        .service
+        .apply_reviewed(&fixture.selection, &plan.plan_hash)
+        .await?;
+    let recreated = fixture
+        .runtime
+        .scaled_calls()?
+        .into_iter()
+        .map(|call| call.call)
+        .filter(|call| call.starts_with("recreate:"))
+        .collect::<Vec<_>>();
+    assert_eq!(recreated, ["recreate:web"]);
+    let again = fixture.service.plan(&fixture.selection).await?;
+    assert!(again.apparmor_recreates.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn reviewed_deployment_reconciles_scheduler_definitions_transactionally()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = Fixture::new(false)?;
@@ -4717,7 +4756,7 @@ async fn reviewed_apply_rejects_document_target_runtime_scheduler_and_route_race
         .plan(&changed_target.selection)
         .await?;
     changed_target.targets.stale_fingerprint_at.store(
-        changed_target.targets.resolve_calls.load(Ordering::SeqCst) + 3,
+        changed_target.targets.resolve_calls.load(Ordering::SeqCst) + 5,
         Ordering::SeqCst,
     );
     assert!(matches!(
@@ -5760,6 +5799,9 @@ struct FakeRuntime {
     /// The draining containers each start-first look and unchanged look
     /// was given, as `beside:<services>:<ids>` and `unchanged:<ids>`.
     told_draining: Mutex<Vec<String>>,
+    /// The services whose containers run under another AppArmor profile
+    /// than new ones get; a recreate brings them to it.
+    apparmor_drift: Mutex<Vec<mm::domain::remote::ProfileDrift>>,
 }
 
 /// One call that runs a number of containers of services.
@@ -6312,11 +6354,33 @@ impl LocalDeploymentRuntime for FakeRuntime {
         counts: &BTreeMap<String, u32>,
     ) -> Result<(), MmError> {
         self.mutation()?;
+        self.apparmor_drift
+            .lock()
+            .map_err(|_| MmError::State {
+                message: "fake runtime AppArmor lock was poisoned".to_owned(),
+            })?
+            .retain(|drift| drift.stack != target.stack_name || !services.contains(&drift.service));
         self.note_scaled(
             format!("recreate:{}", services.join(",")),
             target,
             counts.clone(),
         )
+    }
+
+    async fn apparmor_drift(
+        &self,
+        target: &RuntimeTarget,
+    ) -> Result<Vec<mm::domain::remote::ProfileDrift>, MmError> {
+        Ok(self
+            .apparmor_drift
+            .lock()
+            .map_err(|_| MmError::State {
+                message: "fake runtime AppArmor lock was poisoned".to_owned(),
+            })?
+            .iter()
+            .filter(|drift| drift.stack == target.stack_name)
+            .cloned()
+            .collect())
     }
 
     async fn scale_service(

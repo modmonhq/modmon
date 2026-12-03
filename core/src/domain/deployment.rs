@@ -159,6 +159,11 @@ pub struct DeploymentPlan {
     /// part of the plan's hash.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub healthcheck_arguments: Vec<crate::domain::compose_healthcheck::HealthcheckArgumentNote>,
+    /// The services whose containers run under another AppArmor profile
+    /// than new ones get on the host: the apply creates them again. Found
+    /// on the host as it runs now, so not part of the plan's hash.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apparmor_recreates: Vec<crate::domain::remote::ProfileDrift>,
     pub plan_hash: String,
 }
 

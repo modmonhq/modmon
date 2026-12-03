@@ -462,6 +462,11 @@ fn node_changes(node: &str, plan: &DeploymentPlan) -> Vec<(Mark, String, String)
             .iter()
             .map(|change| (Mark::Change, node.to_owned(), change.line())),
     );
+    changed.extend(
+        plan.apparmor_recreates
+            .iter()
+            .map(|drift| (Mark::Change, node.to_owned(), drift.line())),
+    );
     changed
 }
 

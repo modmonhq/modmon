@@ -699,6 +699,12 @@ mod shared_pid;
 pub use shared_pid::{
     SharedPidService, refuse_unconfined_rendered, refuse_unconfined_shared_pid, shared_pid_services,
 };
+#[path = "remote/profile_drift.rs"]
+mod profile_drift;
+pub use profile_drift::{
+    ContainerProfile, EngineProfile, ProfileDrift, ServiceConfinement, profile_drift,
+    service_confinement, unloaded_profile_diagnostic, unloaded_profiles,
+};
 #[path = "remote/engine.rs"]
 mod engine;
 pub use engine::{EngineFacts, PODMAN_MINIMUM, engine_diagnostics, recursive_read_only};
