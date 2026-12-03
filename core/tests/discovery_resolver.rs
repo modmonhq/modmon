@@ -1411,3 +1411,297 @@ async fn a_step_goes_on_once_the_leave_is_confirmed_and_the_drain_and_stop_follo
     }
     Ok(())
 }
+
+/// A leave that waits on a node's ingress proxy that is down and could not
+/// be started again stops at once with the reason, instead of at the
+/// rollout's deadline, and the container is answered again.
+#[tokio::test]
+async fn a_leave_stops_at_once_when_an_ingress_proxy_it_waits_for_is_down() -> TestResult {
+    use mm::app::ports::ContainerLeaving;
+
+    let directory = temp_dirs::tempdir()?;
+    let resolv_conf = directory.path().join("resolv.conf");
+    std::fs::write(&resolv_conf, format!("search .\nnameserver {UPSTREAM}\n"))?;
+    let options = ResolverOptions {
+        lookup_port: free_port(GATEWAY_A).await?,
+        exchange_port: free_port(MESH_A).await?,
+        upstream_port: free_port(UPSTREAM).await?,
+        resolv_conf,
+        address_patience: Duration::from_secs(30),
+    };
+    let id = "0123456789abcdef".repeat(4);
+    let mut api = container("api-1", "api", API_A, Health::Healthy);
+    api.id.clone_from(&id);
+    let node = NameResolver::with_options(
+        Arc::new(Networks(networks("a")?)),
+        Arc::new(Mesh(mesh(MESH_A, "b", MESH_B))),
+        Engine::new(vec![api]),
+        options.clone(),
+    );
+    node.proxy_runs(Some(0));
+    node.proxy_down(Some(
+        "the ingress proxy on node 'a' does not run".to_owned(),
+    ));
+    tokio::spawn(Arc::clone(&node).run());
+    let server = SocketAddrV4::new(GATEWAY_A, options.lookup_port);
+    becomes(API_A, server, "api", &[API_A]).await?;
+    let keeper = mm::adapters::leaving::LeaveKeeper::new(
+        directory.path(),
+        Arc::clone(&node),
+        Arc::new(EngineCli { id: id.clone() }),
+        RuntimeKind::DockerCompose,
+    );
+    tokio::spawn(Arc::clone(&keeper).run());
+
+    let error = tokio::time::timeout(
+        Duration::from_secs(5),
+        keeper.leave_confirmed(&["api-1".to_owned()], Duration::from_secs(600)),
+    )
+    .await?
+    .err()
+    .ok_or("the leave was confirmed although the proxy is down")?;
+    assert_eq!(error.code(), "MM_INGRESS_PROXY_DOWN");
+    let message = error.to_string();
+    assert!(
+        message.contains("node 'a' does not run") && message.contains("api-1 again"),
+        "{message}"
+    );
+    assert!(mm::adapters::leaving::leaving_ids(directory.path()).is_empty());
+    becomes(API_A, server, "api", &[API_A]).await?;
+
+    // Once the proxy runs, the same leave is confirmed.
+    node.proxy_down(None);
+    let generation = *node.generation().borrow();
+    let leaving = tokio::spawn({
+        let keeper = Arc::clone(&keeper);
+        async move {
+            keeper
+                .leave_confirmed(&["api-1".to_owned()], Duration::from_secs(600))
+                .await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!leaving.is_finished(), "the proxy has not run the answers");
+    node.proxy_runs(Some(generation.saturating_add(10)));
+    confirm_leave(directory.path(), &id)?;
+    tokio::time::timeout(Duration::from_secs(5), leaving).await???;
+    Ok(())
+}
+
+/// A node hears from another that its ingress proxy is down, and a leave
+/// that waits on that node says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_node_hears_that_another_nodes_ingress_proxy_is_down() -> TestResult {
+    let directory = temp_dirs::tempdir()?;
+    let resolv_conf = directory.path().join("resolv.conf");
+    std::fs::write(&resolv_conf, format!("search .\nnameserver {UPSTREAM}\n"))?;
+    let options = ResolverOptions {
+        lookup_port: free_port(GATEWAY_A).await?,
+        exchange_port: free_port(MESH_A).await?,
+        upstream_port: free_port(UPSTREAM).await?,
+        resolv_conf,
+        address_patience: Duration::from_secs(30),
+    };
+    let node_a = NameResolver::with_options(
+        Arc::new(Networks(networks("a")?)),
+        Arc::new(Mesh(mesh(MESH_A, "b", MESH_B))),
+        Engine::new(vec![container("web-1", "web", API_A, Health::Healthy)]),
+        options.clone(),
+    );
+    let node_b = NameResolver::with_options(
+        Arc::new(Networks(networks("b")?)),
+        Arc::new(Mesh(mesh(MESH_B, "a", MESH_A))),
+        Engine::new(vec![container("web-2", "web", WEB_B, Health::Healthy)]),
+        options,
+    );
+    let fault = "the ingress proxy on node 'b' does not run".to_owned();
+    node_b.proxy_runs(Some(0));
+    node_b.proxy_down(Some(fault.clone()));
+    tokio::spawn(node_a.clone().run());
+    tokio::spawn(node_b.clone().run());
+
+    node_a.mark_leaving(&["web-1-id".to_owned()]);
+    eventually(
+        || node_a.leave_blocked("web-1-id").as_ref() == Some(&fault),
+        "node a hearing of node b's proxy",
+    )
+    .await?;
+    assert!(!node_a.leave_confirmed("web-1-id"));
+    assert_eq!(
+        node_a.leave_blocked("api-1-id"),
+        None,
+        "nothing else leaves"
+    );
+
+    node_b.proxy_down(None);
+    node_b.proxy_runs(Some(u64::MAX));
+    eventually(|| node_a.leave_confirmed("web-1-id"), "the confirmation").await?;
+    assert_eq!(node_a.leave_blocked("web-1-id"), None);
+    Ok(())
+}
+
+/// The engine of an ingress node whose proxy container is gone until
+/// `compose up` starts it, which fails while `starts` is false.
+#[derive(Default)]
+struct IngressEngine {
+    up: std::sync::atomic::AtomicBool,
+    starts: std::sync::atomic::AtomicBool,
+    commands: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl mm::app::ports::ProcessRunner for IngressEngine {
+    async fn run(
+        &self,
+        specification: mm::app::ports::CommandSpec,
+    ) -> Result<mm::app::ports::CommandOutput, MmError> {
+        use std::sync::atomic::Ordering;
+        let command = specification.redacted_display();
+        if let Ok(mut commands) = self.commands.lock() {
+            commands.push(command.clone());
+        }
+        let (code, stdout, stderr) = if command.contains(" inspect ") {
+            if self.up.load(Ordering::SeqCst) {
+                (0, "/mm-ingress-proxy-1 true\n", "")
+            } else {
+                (1, "", "Error: No such container: mm-ingress-proxy-1")
+            }
+        } else if command.contains(" up ") {
+            if self.starts.load(Ordering::SeqCst) {
+                self.up.store(true, Ordering::SeqCst);
+                (0, "", "")
+            } else {
+                (1, "", "AppArmor profile mm-default not found")
+            }
+        } else {
+            (0, "", "")
+        };
+        Ok(mm::app::ports::CommandOutput {
+            code: Some(code),
+            stdout: zeroize::Zeroizing::new(stdout.to_owned()),
+            stderr: zeroize::Zeroizing::new(stderr.to_owned()),
+            truncated: false,
+        })
+    }
+}
+
+/// A proxy's check port that answers while the engine runs the proxy.
+async fn proxy_check_port(engine: Arc<IngressEngine>) -> Result<u16, std::io::Error> {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+    let port = listener.local_addr()?.port();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut request = [0_u8; 256];
+            let _ = stream.read(&mut request).await;
+            let status = if engine.up.load(std::sync::atomic::Ordering::SeqCst) {
+                "200 OK"
+            } else {
+                "503 Service Unavailable"
+            };
+            let _ = stream
+                .write_all(format!("HTTP/1.0 {status}\r\n\r\n").as_bytes())
+                .await;
+        }
+    });
+    Ok(port)
+}
+
+/// The ingress keeper notices that its proxy container is gone and starts
+/// the proxy's Compose project again; while that fails, the node says why,
+/// naming itself and the command that shows the engine's reason.
+#[tokio::test]
+async fn the_ingress_keeper_starts_a_proxy_container_that_is_gone() -> TestResult {
+    use mm::domain::cluster_ingress::{Balance, IngressRoute, IngressTable};
+    use std::sync::atomic::Ordering;
+
+    let directory = temp_dirs::tempdir()?;
+    let options = ResolverOptions {
+        lookup_port: free_port(GATEWAY_A).await?,
+        exchange_port: free_port(MESH_A).await?,
+        upstream_port: free_port(UPSTREAM).await?,
+        resolv_conf: directory.path().join("resolv.conf"),
+        address_patience: Duration::from_secs(30),
+    };
+    let node = NameResolver::with_options(
+        Arc::new(Networks(networks("a")?)),
+        Arc::new(Mesh(mesh(MESH_A, "b", MESH_B))),
+        Engine::new(Vec::new()),
+        options,
+    );
+    tokio::spawn(Arc::clone(&node).run());
+    let table = IngressTable {
+        network: KEY.to_owned(),
+        routes: vec![IngressRoute {
+            router: "mm-web".to_owned(),
+            host: "shop.example.com".to_owned(),
+            path: "/".to_owned(),
+            priority: 10,
+            stack: "app".to_owned(),
+            service: "web".to_owned(),
+            port: 8080,
+            tls: false,
+            balance: Balance::LocalFirst,
+            headers: std::collections::BTreeMap::new(),
+            allow: Vec::new(),
+        }],
+        certificate: None,
+        engine_network: None,
+        tunnel: None,
+    };
+    let routes = directory.path().join("ingress/routes");
+    std::fs::create_dir_all(&routes)?;
+    std::fs::write(
+        routes.join("shop-production.json"),
+        serde_json::to_vec(&table)?,
+    )?;
+    let engine = Arc::new(IngressEngine::default());
+    let ingress = mm::adapters::cluster_ingress::IngressOptions {
+        image: "traefik@sha256:abc".to_owned(),
+        check_port: proxy_check_port(Arc::clone(&engine)).await?,
+        look_every: Duration::from_millis(500),
+        ..mm::adapters::cluster_ingress::IngressOptions::on_node(
+            directory.path(),
+            RuntimeKind::PodmanCompose,
+        )
+    };
+    let keeper = mm::adapters::cluster_ingress::IngressKeeper::new(
+        ingress,
+        Arc::clone(&node),
+        engine.clone(),
+    );
+    assert_eq!(keeper.restore()?, 1);
+    tokio::spawn(Arc::clone(&keeper).run());
+
+    let mut fault = None;
+    for _ in 0..150 {
+        fault = node.proxy_fault();
+        if fault.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let fault = fault.ok_or("the keeper never said that the proxy is down")?;
+    assert!(
+        fault.contains("node 'a'")
+            && fault.contains("mm-ingress-proxy-1")
+            && fault.contains("AppArmor profile")
+            && fault.contains("podman compose --project-name mm-ingress --file"),
+        "{fault}"
+    );
+    assert_eq!(
+        mm::app::ports::IngressHost::proxy_down(keeper.as_ref()),
+        Some(fault)
+    );
+
+    engine.starts.store(true, Ordering::SeqCst);
+    eventually(|| node.proxy_fault().is_none(), "the proxy starting again").await?;
+    let commands = engine.commands.lock().map_err(|_| "poisoned")?.clone();
+    assert!(
+        commands.iter().any(
+            |command| command.contains("compose --project-name mm-ingress --file")
+                && command.ends_with("up --detach --remove-orphans")
+        ),
+        "{commands:?}"
+    );
+    Ok(())
+}
