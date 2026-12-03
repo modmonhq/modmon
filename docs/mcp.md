@@ -466,10 +466,14 @@ default to what the project and your machine select.
 
 On a remote environment, `mm_read` `jobs` returns the declared jobs and the
 recent runs from every host (`recent_runs`, each with its `node`), and
-`schedules` the declared schedules with the runs they started. A project that
-declares none reads as empty lists. A job run through `mm_job_apply` runs on
-its host, like `mm job run`; reconciling or toggling a remote environment's
-schedules is refused with `MM_REMOTE_SCHEDULES`, since its deployment
+`schedules` the declared schedules, what each host keeps (`reconciled`, each
+with its `node` and, while it holds, who paused it in `by_hand`), and the runs
+they started. A project that declares none reads as empty lists. A job run
+through `mm_job_apply` runs on its host, like `mm job run`, and enabling or
+disabling a schedule pauses or resumes it on the hosts that keep it, like
+`mm job schedule disable`; the answer is the schedule, or a list when more
+than one node keeps it. Reconciling a remote environment's schedules or
+running one now is refused with `MM_REMOTE_SCHEDULES`, since its deployment
 reconciles them.
 
 `mm_read` `deploy_logs` returns what `mm deploy logs` prints: the job runs

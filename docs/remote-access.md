@@ -12,12 +12,12 @@ Complete [remote host setup](./remote-daemon.md) first.
 
 ## Levels
 
-| Level     | Allows                                                        |
-| --------- | ------------------------------------------------------------- |
-| `view`    | plan, status, inspect, and logs                               |
-| `operate` | `view` plus restart, recreate, and job run, cancel, and retry |
-| `deploy`  | `operate` plus deploy and `mm team sync`                      |
-| `admin`   | `deploy` plus exec, forward, secrets, blocks, and audit       |
+| Level     | Allows                                                                           |
+| --------- | -------------------------------------------------------------------------------- |
+| `view`    | plan, status, inspect, and logs                                                  |
+| `operate` | `view` plus restart, recreate, job run, cancel, and retry, and pausing schedules |
+| `deploy`  | `operate` plus deploy and `mm team sync`                                         |
+| `admin`   | `deploy` plus exec, forward, secrets, blocks, and audit                          |
 
 `view` also reads what an environment's hosts hold for each secret and
 variable (`mm secret status`): revisions and who changed them, never values.
