@@ -1,11 +1,14 @@
 //! Secrets and variables staged on a host over the relay: the
 //! users file's `secrets` grant stages, view reads what the host holds,
 //! every step is audited without a value, a plan lists what is staged and
-//! a deployment that succeeds makes it live.
+//! a deployment that succeeds makes it live. Staging waits for a
+//! deployment, not for mmd's own restart of an unhealthy container.
 
 mod daemon_host;
 mod temp_dirs;
 
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use daemon_host::{ALICE, BOB, CAROL, Host, PROMPT, TestResult};
@@ -173,5 +176,97 @@ async fn a_plan_lists_what_is_staged_and_a_successful_apply_makes_it_live() -> T
     let live = audited(&host, "result", "values-live").await?;
     assert_eq!(live.len(), 1);
     assert_eq!(live[0]["detail"]["changes"][0]["revision"], "r2");
+    Ok(())
+}
+
+#[tokio::test]
+async fn staging_goes_ahead_while_mmd_restarts_an_unhealthy_container_but_waits_for_a_deployment()
+-> TestResult {
+    use mm::adapters::healing::{HealHost, WatchedEnvironment, WatchedService};
+    use mm::domain::observability::{ApprovalContext, RestartRequest, ServiceSelector};
+    let host = Host::with_alice().await?;
+    host.handlers.hold_restart.store(true, Ordering::SeqCst);
+    let daemon = Arc::clone(&host.daemon);
+    let watched = WatchedEnvironment {
+        scope: daemon_host::scope(),
+        root: host.temporary.path().join("project"),
+        services: Vec::new(),
+    };
+    let service = WatchedService {
+        stack: "app".to_owned(),
+        service: "web".to_owned(),
+        restart: Some(mm::domain::healing::RestartPolicy::default()),
+    };
+    let healing = host
+        .on_daemon(async move { HealHost::restart(&*daemon, &watched, &service, "c0ffee").await });
+    host.handlers.entered(1).await?;
+    let stage = uuid::Uuid::new_v4();
+    for method in [prepare(stage), commit(stage)] {
+        assert!(matches!(
+            host.ask(ALICE, method).await?.result(PROMPT).await?,
+            RemoteResult::Staged(_)
+        ));
+    }
+    let restart = RemoteMethod::Restart(RestartRequest {
+        selector: ServiceSelector {
+            stack: None,
+            module: None,
+            service: "web".to_owned(),
+            container: None,
+        },
+        approval: ApprovalContext {
+            principal: "alice".to_owned(),
+            source: "test".to_owned(),
+            approved_high_risk: false,
+        },
+    });
+    let (code, message) = host
+        .ask_within(ALICE, restart, Duration::from_millis(4_500))
+        .await?
+        .refusal(Duration::from_secs(10))
+        .await?;
+    assert_eq!(code, "MM_HOST_BUSY", "{message}");
+    assert!(
+        message.contains("mmd health's restart of an unhealthy container of service 'web'"),
+        "{message}"
+    );
+    host.handlers.hold_restart.store(false, Ordering::SeqCst);
+    assert!(healing.await??, "the restart had its turn");
+
+    let method = RemoteMethod::PlanDeployment {
+        commit: host.commit.clone(),
+        receipt: None,
+        release: Default::default(),
+    };
+    let RemoteResult::DeploymentPlan(plan) = host.ask(ALICE, method).await?.result(PROMPT).await?
+    else {
+        return Err("no plan".into());
+    };
+    host.handlers.hold_apply.store(true, Ordering::SeqCst);
+    let mut deployment = host
+        .ask(
+            ALICE,
+            RemoteMethod::ApplyDeployment {
+                remote_plan_hash: plan.binding.plan_hash.clone(),
+            },
+        )
+        .await?;
+    host.handlers.entered(1).await?;
+    let (code, message) = host
+        .ask_within(
+            ALICE,
+            prepare(uuid::Uuid::new_v4()),
+            Duration::from_millis(4_500),
+        )
+        .await?
+        .refusal(Duration::from_secs(10))
+        .await?;
+    assert_eq!(code, "MM_HOST_BUSY", "{message}");
+    assert!(message.contains("alice's deployment"), "{message}");
+    host.handlers.hold_apply.store(false, Ordering::SeqCst);
+    assert!(matches!(
+        deployment.result(PROMPT).await?,
+        RemoteResult::DeploymentApplied(_)
+    ));
     Ok(())
 }

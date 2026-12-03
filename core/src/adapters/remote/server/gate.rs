@@ -33,34 +33,33 @@ struct Holder {
     since_unix_ms: i64,
 }
 
-/// The turn every host-changing request takes.
+/// One of the host's turns: who holds it, and who waits for it.
 #[derive(Default)]
-struct MutationGate {
+struct Lane {
     turn: Arc<tokio::sync::Mutex<()>>,
     holder: Arc<std::sync::Mutex<Option<Holder>>>,
 }
 
-/// The gate, held. Dropping it lets the next request in.
-struct Turn {
+/// A lane, held. Dropping it lets the next request in.
+struct LaneTurn {
     _turn: tokio::sync::OwnedMutexGuard<()>,
     holder: Arc<std::sync::Mutex<Option<Holder>>>,
 }
 
-impl Drop for Turn {
+impl Drop for LaneTurn {
     fn drop(&mut self) {
         *self.holder.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 }
 
-impl MutationGate {
-    /// Waits for the turn, at most `patience`.
-    async fn enter(&self, holder: Holder, patience: Duration) -> Result<Turn, MmError> {
+impl Lane {
+    async fn enter(&self, holder: Holder, patience: Duration, waited: Duration) -> Result<LaneTurn, MmError> {
         let waiting = Arc::clone(&self.turn).lock_owned();
         let Ok(turn) = tokio::time::timeout(patience, waiting).await else {
-            return Err(self.busy(patience));
+            return Err(self.busy(waited.saturating_add(patience)));
         };
         *self.holder.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(holder);
-        Ok(Turn { _turn: turn, holder: Arc::clone(&self.holder) })
+        Ok(LaneTurn { _turn: turn, holder: Arc::clone(&self.holder) })
     }
 
     /// Why a request did not get its turn: who has it, since when.
@@ -83,6 +82,53 @@ impl MutationGate {
                 "{who}. This request waited {} s for it and changed nothing. Run it again when that operation is done; `mm deploy status` shows a deployment in progress",
                 waited.as_secs()
             ),
+        }
+    }
+}
+
+/// The host's turns: `engine` for what changes its containers, `values`
+/// for what changes or reads its staged secrets and variables. A request
+/// takes both; staging takes `values` only, and mmd's own restarts and
+/// scaling take `engine` only.
+#[derive(Default)]
+struct MutationGate {
+    engine: Lane,
+    values: Lane,
+}
+
+/// The gate, held. Dropping it lets the next request in.
+struct Turn {
+    _engine: Option<LaneTurn>,
+    _values: Option<LaneTurn>,
+}
+
+impl MutationGate {
+    /// Waits for both turns, at most `patience` in all.
+    async fn enter(&self, holder: Holder, patience: Duration) -> Result<Turn, MmError> {
+        let started = tokio::time::Instant::now();
+        let engine = self.engine.enter(holder.clone(), patience, Duration::ZERO).await?;
+        let waited = started.elapsed();
+        let values = self.values.enter(holder, patience.saturating_sub(waited), waited).await?;
+        Ok(Turn { _engine: Some(engine), _values: Some(values) })
+    }
+
+    /// Waits for the turn to change containers only, at most `patience`.
+    async fn enter_engine(&self, holder: Holder, patience: Duration) -> Result<Turn, MmError> {
+        let engine = self.engine.enter(holder, patience, Duration::ZERO).await?;
+        Ok(Turn { _engine: Some(engine), _values: None })
+    }
+
+    /// Waits for the turn to change staged values only, at most `patience`.
+    async fn enter_values(&self, holder: Holder, patience: Duration) -> Result<Turn, MmError> {
+        let values = self.values.enter(holder, patience, Duration::ZERO).await?;
+        Ok(Turn { _engine: None, _values: Some(values) })
+    }
+
+    /// The turn `method` takes.
+    async fn enter_for(&self, method: &RemoteMethod, holder: Holder, patience: Duration) -> Result<Turn, MmError> {
+        match method {
+            RemoteMethod::StageValues(_) => self.enter_values(holder, patience).await,
+            _ => self.enter(holder, patience).await,
         }
     }
 }
@@ -180,7 +226,7 @@ impl RemoteDaemon {
                 since_unix_ms: now_unix_ms()?,
             };
             let patience = timeout.saturating_sub(TURN_MARGIN).max(timeout / 2);
-            Some(self.gate.enter(holder, patience).await?)
+            Some(self.gate.enter_for(method, holder, patience).await?)
         };
         let (capability, service) = method_capability(method);
         let mut needs = vec![(capability, service.map(str::to_owned))];

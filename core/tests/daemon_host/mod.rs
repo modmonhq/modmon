@@ -275,6 +275,29 @@ impl RemoteUseCases for UseCases {
         })
     }
 
+    async fn restart_at(
+        &self,
+        _scope: &RemoteScope,
+        _root: &Path,
+        request: RestartRequest,
+    ) -> Result<RestartOutcome, MmError> {
+        self.0.held(&self.0.hold_restart).await;
+        self.0.finished.fetch_add(1, Ordering::SeqCst);
+        Ok(RestartOutcome {
+            runtime: RuntimeKind::DockerCompose,
+            identity: mm::domain::runtime::ServiceIdentity {
+                project_id: project(),
+                environment: "production".to_owned(),
+                stack: "app".to_owned(),
+                module: None,
+                service: request.selector.service,
+            },
+            containers: request.selector.container.into_iter().collect(),
+            rolling: false,
+            nodes: Vec::new(),
+        })
+    }
+
     async fn run_job(
         &self,
         context: &RemoteRequestContext,

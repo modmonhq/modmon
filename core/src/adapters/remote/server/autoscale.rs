@@ -96,7 +96,7 @@ impl crate::adapters::autoscale::ScaleHost for RemoteDaemon {
             since_unix_ms: now_unix_ms()?,
         };
         let what = holder.operation.clone();
-        let _turn = self.gate.enter(holder, SCALE_TURN).await?;
+        let _turn = self.gate.enter_engine(holder, SCALE_TURN).await?;
         let starting = self.use_cases.scale_service(
             &deployed.scope,
             &deployed.root,
