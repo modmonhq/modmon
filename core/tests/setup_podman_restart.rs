@@ -43,7 +43,9 @@ fn setup_enables_podman_restart_and_goes_on_when_it_cannot_start_a_container() -
     assert!(enable < start);
     assert_eq!(
         tasks[start]["ansible.builtin.command"]["argv"],
-        serde_yaml_ng::from_str::<Value>("[systemctl, start, podman-restart.service]")?
+        serde_yaml_ng::from_str::<Value>(
+            "[timeout, '300', systemctl, start, podman-restart.service]"
+        )?
     );
     for reading in [
         start,

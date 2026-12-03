@@ -440,7 +440,7 @@
 
     - name: Start the containers Podman starts at boot
       ansible.builtin.command:
-        argv: [systemctl, start, podman-restart.service]
+        argv: [timeout, '300', systemctl, start, podman-restart.service]
       register: mm_podman_restart_start
       changed_when: false
       failed_when: false
