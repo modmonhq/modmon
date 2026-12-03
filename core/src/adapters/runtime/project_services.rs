@@ -17,10 +17,10 @@ use crate::app::ports::CommandOutput;
 use crate::domain::error::MmError;
 
 const PROJECT_LABEL: &str = "com.docker.compose.project";
-const SERVICE_LABEL: &str = "com.docker.compose.service";
+pub(crate) const SERVICE_LABEL: &str = "com.docker.compose.service";
 const CONFIG_HASH_LABEL: &str = "com.docker.compose.config-hash";
 /// Set on the container of a `compose run`, which is a job and no service.
-const ONE_OFF_LABEL: &str = "com.docker.compose.oneoff";
+pub(crate) const ONE_OFF_LABEL: &str = "com.docker.compose.oneoff";
 
 /// The engine command line of a runtime adapter.
 #[async_trait]
@@ -31,17 +31,20 @@ pub(crate) trait ContainerEngine: Send + Sync {
     async fn engine(&self, args: Vec<String>, timeout: Duration) -> Result<CommandOutput, MmError>;
 }
 
-async fn container_ids(
+/// The ids of the containers of `project` (every container, without one),
+/// and of its `service`, running or not.
+pub(crate) async fn container_ids(
     engine: &dyn ContainerEngine,
-    project: &str,
+    project: Option<&str>,
     service: Option<&str>,
 ) -> Result<Vec<String>, MmError> {
-    let mut args = vec![
-        "ps".to_owned(),
-        "--all".to_owned(),
-        "--filter".to_owned(),
-        format!("label={PROJECT_LABEL}={project}"),
-    ];
+    let mut args = vec!["ps".to_owned(), "--all".to_owned()];
+    if let Some(project) = project {
+        args.extend([
+            "--filter".to_owned(),
+            format!("label={PROJECT_LABEL}={project}"),
+        ]);
+    }
     if let Some(service) = service {
         args.extend([
             "--filter".to_owned(),
@@ -115,7 +118,7 @@ pub(crate) async fn project_services(
     project: &str,
 ) -> Result<BTreeSet<String>, MmError> {
     let mut services = BTreeSet::new();
-    for id in container_ids(engine, project, None).await? {
+    for id in container_ids(engine, Some(project), None).await? {
         let output =
             inspect_containers(engine, std::slice::from_ref(&id), Duration::from_secs(30)).await?;
         let rows = serde_json::from_str::<Vec<Value>>(output.trim()).map_err(|error| {
@@ -156,7 +159,7 @@ pub(crate) async fn service_containers(
     project: &str,
     service: &str,
 ) -> Result<Vec<ServiceContainer>, MmError> {
-    let ids = container_ids(engine, project, Some(service)).await?;
+    let ids = container_ids(engine, Some(project), Some(service)).await?;
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -197,7 +200,7 @@ pub(crate) async fn stack_containers(
     project: &str,
     leaving: &[String],
 ) -> Result<Vec<crate::domain::rollout::RunningContainer>, MmError> {
-    let ids = container_ids(engine, project, None).await?;
+    let ids = container_ids(engine, Some(project), None).await?;
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -354,7 +357,7 @@ pub(crate) async fn remove_services(
 ) -> Result<(), MmError> {
     let mut containers = Vec::new();
     for service in services {
-        containers.extend(container_ids(engine, project, Some(service)).await?);
+        containers.extend(container_ids(engine, Some(project), Some(service)).await?);
     }
     if !containers.is_empty() {
         let mut stop = vec!["stop".to_owned()];
@@ -364,7 +367,7 @@ pub(crate) async fn remove_services(
         remove.extend(containers);
         engine.engine(remove, Duration::from_secs(120)).await?;
     }
-    if !whole_project || !container_ids(engine, project, None).await?.is_empty() {
+    if !whole_project || !container_ids(engine, Some(project), None).await?.is_empty() {
         return Ok(());
     }
     let listed = engine

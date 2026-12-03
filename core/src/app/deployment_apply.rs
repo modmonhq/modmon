@@ -25,6 +25,7 @@ const INGRESS_NETWORK_RESOURCE: &str = "ingress-network";
 const INGRESS_ACME_RESOURCE: &str = "ingress-acme";
 const INGRESS_CONFIG_RESOURCE: &str = "ingress-config";
 
+mod apparmor;
 mod build_record;
 mod cluster_ingress;
 mod deploy_jobs;

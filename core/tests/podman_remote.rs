@@ -353,6 +353,7 @@ fn podman(version: &str, compose: Option<(&str, &str)>) -> EngineFacts {
         problem: None,
         apparmor: None,
         recursive_read_only: false,
+        unloaded_profiles: Vec::new(),
     }
 }
 
@@ -446,6 +447,7 @@ fn doctor_names_an_old_podman_and_a_compose_provider_mm_cannot_drive() {
         problem: None,
         apparmor: None,
         recursive_read_only: false,
+        unloaded_profiles: Vec::new(),
     };
     assert!(engine_diagnostics(&[report("app-1", Some(docker))]).is_empty());
 }

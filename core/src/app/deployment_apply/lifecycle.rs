@@ -69,6 +69,7 @@ impl DeploymentService {
 
     pub async fn plan(&self, selection: &WorkspaceSelection) -> Result<DeploymentPlan, MmError> {
         let mut plan = self.planner.plan(selection).await?;
+        plan.apparmor_recreates = self.planned_apparmor_recreates(&plan).await;
         let (_, scheduler) = self.scheduler_reconciliation(selection, &plan)?;
         plan.scheduler_reconciliation = Some(scheduler);
         if let (Some(user), Some(secrets)) = (

@@ -100,7 +100,45 @@ pub(crate) fn doctor_service(
         }))
         .with_probe(Arc::new(DeviceKeysCheck {
             home: home.map(Path::to_path_buf),
+        }))
+        .with_probe(Arc::new(LocalAppArmorCheck {
+            runtimes: RuntimeKind::ALL
+                .into_iter()
+                .map(|kind| runtime.factory.deployment(kind))
+                .collect::<Result<Vec<_>, _>>()?,
         })))
+}
+
+/// The containers on this machine whose AppArmor profile the kernel has
+/// not loaded.
+struct LocalAppArmorCheck {
+    runtimes: Vec<Arc<dyn crate::app::ports::LocalDeploymentRuntime>>,
+}
+
+#[async_trait::async_trait]
+impl crate::app::ports::ReadinessProbe for LocalAppArmorCheck {
+    fn name(&self) -> &'static str {
+        "AppArmor profiles"
+    }
+
+    async fn inspect(
+        &self,
+        _selection: &WorkspaceSelection,
+    ) -> Result<Vec<crate::domain::diagnostic::Diagnostic>, MmError> {
+        let mut unloaded = Vec::new();
+        for runtime in &self.runtimes {
+            for container in runtime.unloaded_apparmor().await.unwrap_or_default() {
+                if !unloaded.contains(&container) {
+                    unloaded.push(container);
+                }
+            }
+        }
+        Ok(
+            crate::domain::remote::unloaded_profile_diagnostic("this machine", &unloaded)
+                .into_iter()
+                .collect(),
+        )
+    }
 }
 
 /// How this device's SSH keys are protected: a plain key, a key whose

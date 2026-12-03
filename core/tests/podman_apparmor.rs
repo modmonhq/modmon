@@ -220,6 +220,7 @@ fn node(apparmor: Option<ContainerAppArmor>) -> NodeReport {
             problem: None,
             apparmor,
             recursive_read_only: false,
+            unloaded_profiles: Vec::new(),
         }),
         daemon: None,
         secret_store: None,

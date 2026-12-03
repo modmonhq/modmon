@@ -34,6 +34,18 @@ async fn recursive_read_only(runtime: RuntimeKind) -> bool {
     )
 }
 
+/// The host's containers whose AppArmor profile the kernel has not loaded;
+/// none when the engine does not answer in time.
+async fn unloaded_profiles(runtime: RuntimeKind) -> Vec<crate::domain::remote::ContainerProfile> {
+    let Ok(engine) = super::RuntimeComposition::new().factory.deployment(runtime) else {
+        return Vec::new();
+    };
+    match tokio::time::timeout(PATIENCE, engine.unloaded_apparmor()).await {
+        Ok(Ok(found)) => found,
+        _ => Vec::new(),
+    }
+}
+
 impl HostEngine {
     /// The engine `runtime` as it answers now, or as it answered less than
     /// a minute ago.
@@ -62,6 +74,7 @@ impl HostEngine {
                 )),
                 apparmor: None,
                 recursive_read_only: false,
+                unloaded_profiles: Vec::new(),
             },
         };
         if runtime == RuntimeKind::PodmanCompose {
@@ -70,6 +83,9 @@ impl HostEngine {
         }
         facts.recursive_read_only =
             runtime == RuntimeKind::DockerCompose && recursive_read_only(runtime).await;
+        if facts.problem.is_none() {
+            facts.unloaded_profiles = unloaded_profiles(runtime).await;
+        }
         *self
             .last
             .lock()

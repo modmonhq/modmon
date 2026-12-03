@@ -54,6 +54,9 @@ pub(crate) fn deployment_plan_text(
     for change in &plan.runtime_changes {
         writeln!(writer, "  security: {}", terminal_safe(&change.line())).map_err(output_error)?;
     }
+    for drift in &plan.apparmor_recreates {
+        writeln!(writer, "  security: {}", terminal_safe(&drift.line())).map_err(output_error)?;
+    }
     for line in super::config_files::config_file_lines(&plan.config_files) {
         writeln!(writer, "{}", terminal_safe(&line)).map_err(output_error)?;
     }

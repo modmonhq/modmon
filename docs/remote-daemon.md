@@ -916,8 +916,29 @@ and `apparmor-profiles` in `--output json`; the cluster plan shows them as
 the kernel does not hold, and removes the drop-in from a host whose kernel
 does not run AppArmor, where Podman refuses any profile.
 
-Containers that were running before setup keep Podman's profile until they
-are created again, for example by the next deployment that changes them.
+An engine records the profile when it creates a container, and a
+container keeps it: one created before setup keeps Podman's profile, and
+one created under a profile an administrator had set earlier keeps that
+one. Once that profile's file is gone from `/etc/apparmor.d`, the container
+fails to start after the next reboot with `AppArmor profile "<name>"
+specified but not loaded`. A deployment therefore compares the profile each
+service's containers run under with the one a new container gets on the
+host now (the service's own `apparmor=` option, the profile
+`containers.conf` names, or Docker's `docker-default`) and creates the
+containers of a service again when they differ, also when nothing else
+about the service changed. Volumes stay. The plan lists each such service
+as a `security:` line, for example:
+
+```text
+  security: recreates db of stack data: its containers run under AppArmor profile old-profile, new ones get mm-containers
+```
+
+In `--output json` they are `apparmor_recreates`, and the cluster plan shows
+them as changes of the node. A service whose new profile the kernel has not
+loaded is left alone, since its new containers could not start either, and
+a privileged service is never compared. On a host whose kernel does not run
+AppArmor, such as Fedora with SELinux or macOS, nothing is compared. To do
+it for one service without a deployment, use `mm service recreate SERVICE`.
 
 To use a profile of your own, load it and set `apparmor_profile` in a
 drop-in that sorts after `50-mm-apparmor.conf`, such as `60-apparmor.conf`.
@@ -925,7 +946,13 @@ Do not use `unconfined`: the workload guardrails refuse
 `security_opt: [apparmor:unconfined]` for a reason, and a host-wide
 `unconfined` removes the same protection from every container.
 
-`mm doctor` asks each Podman host which profile its containers get and
+`mm doctor` reports `MM_APPARMOR_PROFILE`, an error, for containers on a
+host (Docker or Podman, and this machine when mm runs as root) whose
+profile the kernel has not loaded: they do not start again once stopped.
+The next deployment creates the environment's containers again under the
+host's profile; `mm service recreate SERVICE` does it for one service now.
+
+`mm doctor` also asks each Podman host which profile its containers get and
 reports `MM_PODMAN_APPARMOR`: a warning when it is Podman's default (set
 the host up again with `mm target setup plan` and its apply), and an error
 when Podman is pointed at `mm-containers` and the kernel has not loaded it,

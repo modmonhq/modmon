@@ -21,10 +21,13 @@ impl DeploymentService {
         let looked = async {
             let counts = self.apply_counts(plan, &runtime_target).await?;
             let leaving = self.leaving_now()?;
-            self.ports
-                .runtime
-                .stack_unchanged(&runtime_target, &counts, &leaving)
-                .await
+            Ok::<bool, MmError>(
+                self.ports
+                    .runtime
+                    .stack_unchanged(&runtime_target, &counts, &leaving)
+                    .await?
+                    && self.apparmor_current(&runtime_target).await,
+            )
         };
         match looked.await {
             Ok(unchanged) => unchanged,

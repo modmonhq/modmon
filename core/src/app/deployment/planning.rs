@@ -438,6 +438,7 @@ impl DeploymentManager {
             unknown_config_keys: compiled.unknown_keys,
             secret_file_owners: Vec::new(),
             healthcheck_arguments: compiled.healthcheck_arguments,
+            apparmor_recreates: Vec::new(),
             release: compiled.release,
             plan_hash: String::new(),
         };
