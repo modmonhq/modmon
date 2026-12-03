@@ -417,15 +417,28 @@ pub(super) async fn stage_values(
     }
 }
 
-/// The keys of the deployed commit, and of newer checkouts for the
-/// changes it does not declare.
+/// The keys of the deployed commit, then of newer checkouts, then of the
+/// services every other node of the cluster runs, for the changes this
+/// node's own services do not read.
 async fn declared_anywhere(
     selections: &[WorkspaceSelection],
     mm_home: &Path,
     changes: &[ValueChange],
 ) -> Result<Vec<DeclaredKey>, MmError> {
+    let whole_environment = selections
+        .iter()
+        .filter(|selection| selection.node.is_some())
+        .map(|selection| WorkspaceSelection {
+            node: None,
+            ..selection.clone()
+        });
+    let views = selections
+        .iter()
+        .cloned()
+        .chain(whole_environment)
+        .collect::<Vec<_>>();
     let mut keys = Vec::new();
-    for (index, selection) in selections.iter().enumerate() {
+    for (index, selection) in views.iter().enumerate() {
         let found = match declared(selection, mm_home).await {
             Ok((_, _, found)) => found,
             Err(error) if index == 0 => return Err(error),
