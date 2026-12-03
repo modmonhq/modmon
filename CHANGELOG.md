@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.1.5] - 2026-12-03
 
+Remote protocol: 1. Every change in this release is additive: `mm` 0.1.5
+works with hosts on 0.1.2 through 0.1.4, and hosts on 0.1.5 keep serving
+`mm` 0.1.2 through 0.1.4. The new commands that run on a host
+(`mm service recreate`, pausing a remote environment) need `mmd` 0.1.5 there;
+an older `mmd` refuses them and names `mm target setup plan --upgrade`.
+
 ### Added
 
 - `environments:` on a schedule runs it in only some of its job's
