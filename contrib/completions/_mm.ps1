@@ -2485,6 +2485,7 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             [CompletionResult]::new('exec', 'exec', [CompletionResultType]::ParameterValue, 'Execute an exact argv vector; no shell is implied')
             [CompletionResult]::new('shell', 'shell', [CompletionResultType]::ParameterValue, 'Open an explicitly approved high-risk shell')
             [CompletionResult]::new('restart', 'restart', [CompletionResultType]::ParameterValue, 'Restart one service through runtime policy')
+            [CompletionResult]::new('recreate', 'recreate', [CompletionResultType]::ParameterValue, 'Replace a service''s containers with new ones from the deployed configuration, without a deployment. Volumes are kept')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
             break
         }
@@ -2585,12 +2586,27 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             [CompletionResult]::new('--version', '--version', [CompletionResultType]::ParameterName, 'Print version')
             break
         }
+        'mm;service;recreate' {
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'Project root or a path inside the project')
+            [CompletionResult]::new('-e', '-e', [CompletionResultType]::ParameterName, 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)')
+            [CompletionResult]::new('--environment', '--environment', [CompletionResultType]::ParameterName, 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)')
+            [CompletionResult]::new('--runtime', '--runtime', [CompletionResultType]::ParameterName, 'Ephemeral runtime adapter for this invocation only')
+            [CompletionResult]::new('--target', '--target', [CompletionResultType]::ParameterName, 'Ephemeral target name for this invocation only')
+            [CompletionResult]::new('--mm-home', '--mm-home', [CompletionResultType]::ParameterName, 'Directory containing mm''s local state and target catalog')
+            [CompletionResult]::new('--output', '--output', [CompletionResultType]::ParameterName, 'Human text or machine-readable JSON. JSON errors stay JSON')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('-V', '-V ', [CompletionResultType]::ParameterName, 'Print version')
+            [CompletionResult]::new('--version', '--version', [CompletionResultType]::ParameterName, 'Print version')
+            break
+        }
         'mm;service;help' {
             [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show desired and observed state, optionally for one service')
             [CompletionResult]::new('logs', 'logs', [CompletionResultType]::ParameterValue, 'Read a service''s log, or every service''s, from all its containers in the order the lines were written')
             [CompletionResult]::new('exec', 'exec', [CompletionResultType]::ParameterValue, 'Execute an exact argv vector; no shell is implied')
             [CompletionResult]::new('shell', 'shell', [CompletionResultType]::ParameterValue, 'Open an explicitly approved high-risk shell')
             [CompletionResult]::new('restart', 'restart', [CompletionResultType]::ParameterValue, 'Restart one service through runtime policy')
+            [CompletionResult]::new('recreate', 'recreate', [CompletionResultType]::ParameterValue, 'Replace a service''s containers with new ones from the deployed configuration, without a deployment. Volumes are kept')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
             break
         }
@@ -2607,6 +2623,9 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             break
         }
         'mm;service;help;restart' {
+            break
+        }
+        'mm;service;help;recreate' {
             break
         }
         'mm;service;help;help' {
@@ -6682,6 +6701,7 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             [CompletionResult]::new('exec', 'exec', [CompletionResultType]::ParameterValue, 'Execute an exact argv vector; no shell is implied')
             [CompletionResult]::new('shell', 'shell', [CompletionResultType]::ParameterValue, 'Open an explicitly approved high-risk shell')
             [CompletionResult]::new('restart', 'restart', [CompletionResultType]::ParameterValue, 'Restart one service through runtime policy')
+            [CompletionResult]::new('recreate', 'recreate', [CompletionResultType]::ParameterValue, 'Replace a service''s containers with new ones from the deployed configuration, without a deployment. Volumes are kept')
             break
         }
         'mm;help;service;status' {
@@ -6697,6 +6717,9 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             break
         }
         'mm;help;service;restart' {
+            break
+        }
+        'mm;help;service;recreate' {
             break
         }
         'mm;help;job' {

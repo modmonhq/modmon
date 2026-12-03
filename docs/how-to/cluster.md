@@ -697,6 +697,11 @@ drops no request. The image, configuration, and volumes stay as deployed. It
 needs the `operate` level in the users file, and each restart is in the
 node's audit log. See [restart a service](../runtime-observability.md#restart-a-service).
 
+When a restart does not bring a container back, `mm -e production service
+recreate web` replaces the service's containers with new ones from the
+deployed configuration, one node at a time, keeping volumes. See
+[recreate a service](../runtime-observability.md#recreate-a-service).
+
 ## Run a job
 
 A job runs on one node: the first node its service is placed on, or the node

@@ -624,22 +624,23 @@ complete -c mm -n "__fish_mm_using_subcommand ingress; and __fish_seen_subcomman
 complete -c mm -n "__fish_mm_using_subcommand ingress; and __fish_seen_subcommand_from help" -f -a "status" -d 'Show public forwarding state and the health of the services it depends on (read-only)'
 complete -c mm -n "__fish_mm_using_subcommand ingress; and __fish_seen_subcommand_from help" -f -a "restart" -d 'Reconcile ingress prerequisites, then restart public forwarding on ports 80 and 443'
 complete -c mm -n "__fish_mm_using_subcommand ingress; and __fish_seen_subcommand_from help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
-complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart help" -l root -d 'Project root or a path inside the project' -r -F
-complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart help" -s e -l environment -d 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)' -r
-complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart help" -l runtime -d 'Ephemeral runtime adapter for this invocation only' -r -f -a "podman-compose\t''
+complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart recreate help" -l root -d 'Project root or a path inside the project' -r -F
+complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart recreate help" -s e -l environment -d 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)' -r
+complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart recreate help" -l runtime -d 'Ephemeral runtime adapter for this invocation only' -r -f -a "podman-compose\t''
 docker-compose\t''"
-complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart help" -l target -d 'Ephemeral target name for this invocation only' -r
-complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart help" -l mm-home -d 'Directory containing mm\'s local state and target catalog' -r -F
-complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart help" -l output -d 'Human text or machine-readable JSON. JSON errors stay JSON' -r -f -a "human\t''
+complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart recreate help" -l target -d 'Ephemeral target name for this invocation only' -r
+complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart recreate help" -l mm-home -d 'Directory containing mm\'s local state and target catalog' -r -F
+complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart recreate help" -l output -d 'Human text or machine-readable JSON. JSON errors stay JSON' -r -f -a "human\t''
 json\t''"
-complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart help" -s h -l help -d 'Print help'
-complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart help" -s V -l version -d 'Print version'
-complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart help" -f -a "status" -d 'Show desired and observed state, optionally for one service'
-complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart help" -f -a "logs" -d 'Read a service\'s log, or every service\'s, from all its containers in the order the lines were written'
-complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart help" -f -a "exec" -d 'Execute an exact argv vector; no shell is implied'
-complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart help" -f -a "shell" -d 'Open an explicitly approved high-risk shell'
-complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart help" -f -a "restart" -d 'Restart one service through runtime policy'
-complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
+complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart recreate help" -s h -l help -d 'Print help'
+complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart recreate help" -s V -l version -d 'Print version'
+complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart recreate help" -f -a "status" -d 'Show desired and observed state, optionally for one service'
+complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart recreate help" -f -a "logs" -d 'Read a service\'s log, or every service\'s, from all its containers in the order the lines were written'
+complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart recreate help" -f -a "exec" -d 'Execute an exact argv vector; no shell is implied'
+complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart recreate help" -f -a "shell" -d 'Open an explicitly approved high-risk shell'
+complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart recreate help" -f -a "restart" -d 'Restart one service through runtime policy'
+complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart recreate help" -f -a "recreate" -d 'Replace a service\'s containers with new ones from the deployed configuration, without a deployment. Volumes are kept'
+complete -c mm -n "__fish_mm_using_subcommand service; and not __fish_seen_subcommand_from status logs exec shell restart recreate help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
 complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from status" -l root -d 'Project root or a path inside the project' -r -F
 complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from status" -s e -l environment -d 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)' -r
 complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from status" -l runtime -d 'Ephemeral runtime adapter for this invocation only' -r -f -a "podman-compose\t''
@@ -717,11 +718,22 @@ complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcomman
 json\t''"
 complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from restart" -s h -l help -d 'Print help'
 complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from restart" -s V -l version -d 'Print version'
+complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from recreate" -l root -d 'Project root or a path inside the project' -r -F
+complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from recreate" -s e -l environment -d 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)' -r
+complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from recreate" -l runtime -d 'Ephemeral runtime adapter for this invocation only' -r -f -a "podman-compose\t''
+docker-compose\t''"
+complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from recreate" -l target -d 'Ephemeral target name for this invocation only' -r
+complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from recreate" -l mm-home -d 'Directory containing mm\'s local state and target catalog' -r -F
+complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from recreate" -l output -d 'Human text or machine-readable JSON. JSON errors stay JSON' -r -f -a "human\t''
+json\t''"
+complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from recreate" -s h -l help -d 'Print help'
+complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from recreate" -s V -l version -d 'Print version'
 complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from help" -f -a "status" -d 'Show desired and observed state, optionally for one service'
 complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from help" -f -a "logs" -d 'Read a service\'s log, or every service\'s, from all its containers in the order the lines were written'
 complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from help" -f -a "exec" -d 'Execute an exact argv vector; no shell is implied'
 complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from help" -f -a "shell" -d 'Open an explicitly approved high-risk shell'
 complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from help" -f -a "restart" -d 'Restart one service through runtime policy'
+complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from help" -f -a "recreate" -d 'Replace a service\'s containers with new ones from the deployed configuration, without a deployment. Volumes are kept'
 complete -c mm -n "__fish_mm_using_subcommand service; and __fish_seen_subcommand_from help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
 complete -c mm -n "__fish_mm_using_subcommand job; and not __fish_seen_subcommand_from list run status history cancel retry schedule help" -l root -d 'Project root or a path inside the project' -r -F
 complete -c mm -n "__fish_mm_using_subcommand job; and not __fish_seen_subcommand_from list run status history cancel retry schedule help" -s e -l environment -d 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)' -r
@@ -2225,6 +2237,7 @@ complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_f
 complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_from service" -f -a "exec" -d 'Execute an exact argv vector; no shell is implied'
 complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_from service" -f -a "shell" -d 'Open an explicitly approved high-risk shell'
 complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_from service" -f -a "restart" -d 'Restart one service through runtime policy'
+complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_from service" -f -a "recreate" -d 'Replace a service\'s containers with new ones from the deployed configuration, without a deployment. Volumes are kept'
 complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_from job" -f -a "list" -d 'List the declared jobs of the environment: when a deployment runs each, on which node, and how its last run ended'
 complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_from job" -f -a "run" -d 'Enqueue a named job and wait for its durable terminal status'
 complete -c mm -n "__fish_mm_using_subcommand help; and __fish_seen_subcommand_from job" -f -a "status" -d 'Show one durable run by UUID'

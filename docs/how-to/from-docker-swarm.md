@@ -61,7 +61,7 @@ cluster](./cluster.md) is the guide for the cluster itself.
 | `docker config` and a service's `configs:`         | [`config-files:`](./cluster.md#ship-configuration-files) on the service: each node writes the file and mounts it read-only.                                  |
 | A volume on shared storage                         | `shared-volumes:` on the stack, for files that replicas share. Use local volumes for databases: see [the limits](./cluster.md#share-a-volume-between-nodes). |
 | `docker node update --availability drain`          | Change the `placement` of the node's services and deploy.                                                                                                    |
-| `docker service update --force`                    | `mm service restart`: one node at a time, each container healthy before the next.                                                                            |
+| `docker service update --force`                    | `mm service recreate`: new containers from the deployed configuration, one node at a time, each node healthy before the next. `mm service restart` keeps the containers. |
 
 ## Compose keys
 

@@ -52,7 +52,7 @@ Each environment takes a level, and optionally `exec`:
 | Setting          | Allows                                                                                                             |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `view`           | status, services, routes, jobs, redacted logs, and plans of any change                                             |
-| `operate`        | `view` plus [restart a service](#restart-a-service), run, cancel, and retry jobs, and run a schedule now          |
+| `operate`        | `view` plus [restart](#restart-a-service) or [recreate](#recreate-a-service) a service, run, cancel, and retry jobs, and run a schedule now |
 | `deploy`         | `operate` plus apply configuration edits, builds, and deployments, reconcile schedules, and enable or disable them |
 | `exec: true`     | run a command in any service container                                                                             |
 | `exec: [api, …]` | run a command in the listed services only                                                                          |
@@ -350,6 +350,22 @@ The restart is recorded like any other agent change: in the MCP audit
 journal, in `mm history` as `mcp service_restart_apply` run by the agent, and
 on a remote host in its own audit under the agent key.
 
+## Recreate a service
+
+`mm_service_recreate_plan` and `mm_service_recreate_apply` take the same
+fields as the restart tools and
+[recreate the service](./runtime-observability.md#recreate-a-service) as
+`mm service recreate SERVICE` does: every container of the service is
+replaced by a new one from the deployed configuration, volumes are kept, and
+nothing is deployed. An agent uses it when a restart does not bring a
+container back. A restart's plan cannot be applied as a recreate, nor the
+other way round. The grant is the same as for a restart: `operate`, listed as
+`service_restart` under `allows`. Without it the command for you is:
+
+```sh
+mm --environment uat service recreate api
+```
+
 ## Read what commands printed
 
 Every `mm` command run in the project on this machine is kept in its command
@@ -417,9 +433,10 @@ The file is optional and can only narrow the project's block. It also accepts
 `principal` (the name in audit records, default `agent`),
 `maximum_page_size`, `maximum_response_bytes`, and `request_timeout_ms`
 (how long a call may take, 15000 by default and at most 30000).
-`mm_deploy_apply`, `mm_build_apply`, `mm_job_apply`, `mm_setup_apply`, and
-`mm_service_restart_apply` are not bound by it: a deployment, a build, a job,
-a setup step, or a restart runs until it ends, because one stopped half way is
+`mm_deploy_apply`, `mm_build_apply`, `mm_job_apply`, `mm_setup_apply`,
+`mm_service_restart_apply`, and `mm_service_recreate_apply` are not bound by
+it: a deployment, a build, a job, a setup step, a restart, or a recreate runs
+until it ends, because one stopped half way is
 left unfinished (a build or a job run cut off is killed and builds nothing).
 
 ## Tools
@@ -430,9 +447,10 @@ left unfinished (a build or a job run cut off is killed and builds nothing).
 | `mm_read`                                                          | `view`                 | One category: project, environments, targets, plans, services, routes, health, operations, jobs, schedules, gates, nodes, mesh, storage, names, deployments, deploy_logs, commands, env, secrets, secret_store, optional |
 | `mm_logs`                                                          | `view`                 | Up to 200 redacted log records of one service                                                                            |
 | `mm_exec`                                                          | `exec` for the service | Runs an exact argv in a service container; no shell, TTY, or stdin; up to 300 seconds and 256 KiB of output              |
-| `mm_config_plan`, `mm_build_plan`, `mm_deploy_plan`, `mm_job_plan`, `mm_service_restart_plan` | `view` | Reviews a change without making it                                                                     |
+| `mm_config_plan`, `mm_build_plan`, `mm_deploy_plan`, `mm_job_plan`, `mm_service_restart_plan`, `mm_service_recreate_plan` | `view` | Reviews a change without making it                                                                     |
 | `mm_job_apply`                                                     | `operate` or `deploy`  | Runs, cancels, or retries a job (`operate`); reconciles or toggles schedules (`deploy`)                                  |
 | `mm_service_restart_apply`                                         | `operate`              | [Restarts the service](#restart-a-service) just reviewed                                                                 |
+| `mm_service_recreate_apply`                                        | `operate`              | [Recreates the service](#recreate-a-service) just reviewed                                                               |
 | `mm_config_apply`, `mm_build_apply`, `mm_deploy_apply`             | `deploy`               | Applies the plan just reviewed                                                                                           |
 | `mm_stage_value`                                                   | `secrets`              | Stages a secret or variable on a remote environment's hosts for the next deployment                                      |
 | `mm_setup_plan`                                                    | `view`                 | Reviews a step that [sets up this machine](#set-up-this-machine)                                                         |

@@ -13,6 +13,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `mm target nodes` and `mm doctor` warn when a node's root filesystem, mm's
   state, its commit trees, or the engine's image store is nearly full
   (`MM_NODE_DISK_NEARLY_FULL`, `MM_NODE_DISK_FULL`).
+- `mm service recreate SERVICE` replaces a service's containers with new ones
+  from the deployed configuration without a deployment, keeping volumes: for a
+  container a restart does not fix and a deployment leaves alone. On a cluster
+  it goes one node at a time. Also in the terminal UI (`R`) and over MCP
+  (`mm_service_recreate_plan`, `mm_service_recreate_apply`). Hosts need `mmd`
+  0.1.5; an older one says to upgrade it.
 
 ### Fixed
 

@@ -5,7 +5,7 @@
   "schema_version": "mm-mcp-tools-v1",
   "tools": [
     {
-      "description": "Call this first. Lists the project's environments and what you may do in each: a level (view, operate, deploy), the services you may exec in, and under allows every action the grant covers (operate adds job_run and service_restart). Anything outside the grant returns MM_AGENT_HANDOFF with the exact command for the user to run.",
+      "description": "Call this first. Lists the project's environments and what you may do in each: a level (view, operate, deploy), the services you may exec in, and under allows every action the grant covers (operate adds job_run and service_restart, which covers recreating a service too). Anything outside the grant returns MM_AGENT_HANDOFF with the exact command for the user to run.",
       "inputSchema": {
         "properties": {},
         "type": "object"
@@ -1401,6 +1401,137 @@
         "type": "object"
       },
       "name": "mm_read"
+    },
+    {
+      "description": "Recreate the service you just reviewed, with the same service, the plan's token, and the confirmation apply:<plan_hash>. Needs level operate. It runs until the new containers are healthy and returns them; a service that changed since the plan is refused, so plan again.",
+      "inputSchema": {
+        "$defs": {
+          "McpScope": {
+            "additionalProperties": false,
+            "description": "Where a tool call applies. Only the environment is required; the target\nand runtime default to what the project and this device select.",
+            "properties": {
+              "environment": {
+                "type": "string"
+              },
+              "runtime": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/RuntimeKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "target": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "environment"
+            ],
+            "type": "object"
+          },
+          "RuntimeKind": {
+            "enum": [
+              "podman-compose",
+              "docker-compose"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "approval_token": {
+            "type": "string"
+          },
+          "confirmation": {
+            "type": "string"
+          },
+          "plan_hash": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/$defs/McpScope"
+          },
+          "service": {
+            "description": "The service the plan was made for.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "service",
+          "plan_hash",
+          "approval_token",
+          "confirmation"
+        ],
+        "type": "object"
+      },
+      "name": "mm_service_recreate_apply"
+    },
+    {
+      "description": "Review a recreate of one service, as `mm service recreate SERVICE` makes it: its containers are replaced by new ones from the deployed configuration, without a deployment, and volumes are kept. Use it when a restart does not help, such as a container whose security profile, mount, or runtime broke. Returns the service, the target and runtime, and the containers (on a cluster, the nodes) it replaces. Planning is read-only.",
+      "inputSchema": {
+        "$defs": {
+          "McpScope": {
+            "additionalProperties": false,
+            "description": "Where a tool call applies. Only the environment is required; the target\nand runtime default to what the project and this device select.",
+            "properties": {
+              "environment": {
+                "type": "string"
+              },
+              "runtime": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/RuntimeKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "target": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "environment"
+            ],
+            "type": "object"
+          },
+          "RuntimeKind": {
+            "enum": [
+              "podman-compose",
+              "docker-compose"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "$ref": "#/$defs/McpScope"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "service"
+        ],
+        "type": "object"
+      },
+      "name": "mm_service_recreate_plan"
     },
     {
       "description": "Restart the service you just reviewed, with the same service, the plan's token, and the confirmation apply:<plan_hash>. Needs level operate. It runs until the service is healthy again and returns the containers it restarted; a service that changed since the plan is refused, so plan again.",
