@@ -1150,7 +1150,7 @@ fn tool_schema_snapshot_is_versioned_and_has_no_shell_surface() {
     let canonical = serde_json::to_vec(&snapshot).unwrap_or_default();
     let digest = blake3::hash(&canonical).to_hex().to_string();
     assert_eq!(
-        digest, "46b1517a99fdf0748594deea1947f865cc6b1e4bde77b456018978853e8d4c82",
+        digest, "583232c8477ad7fa79740d4f6b5be0a3dd862f14e1ffe7f2d91a0338a5a6ceb1",
         "the tool contract changed; bump MCP_TOOL_SCHEMA_VERSION if it is incompatible"
     );
     let text = String::from_utf8_lossy(&canonical).to_ascii_lowercase();
