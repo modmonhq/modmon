@@ -798,6 +798,7 @@ fn host_cluster(state: &Path) -> TestResult {
                         at_unix_ms: 7_000,
                         reason: "unhealthy for 3m".to_owned(),
                     }],
+                    in_a_row: 0,
                     limit: None,
                 },
             )]),

@@ -152,7 +152,7 @@ impl crate::adapters::healing::HealHost for RemoteDaemon {
             since_unix_ms: now_unix_ms()?,
         };
         let what = holder.operation.clone();
-        let Ok(_turn) = self.gate.enter(holder, HEAL_TURN).await else {
+        let Ok(_turn) = self.gate.enter_engine(holder, HEAL_TURN).await else {
             return Ok(false);
         };
         let request = crate::domain::observability::RestartRequest {

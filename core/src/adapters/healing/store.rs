@@ -52,9 +52,16 @@ pub struct ContainerHistory {
     pub service: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restarts: Vec<RestartEvent>,
+    /// Its restarts since it was last healthy.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub in_a_row: u32,
     /// Set once the node stopped restarting it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<RestartEvent>,
+}
+
+const fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 fn file_name(scope: &RemoteScope) -> String {

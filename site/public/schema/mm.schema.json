@@ -965,7 +965,7 @@
           ]
         },
         "max-restarts": {
-          "description": "How many restarts of one container within `window` before its node\nstops restarting it; default 5.",
+          "description": "How many restarts of one container within `window`, or in a row\nwithout it becoming healthy, before its node stops restarting it;\ndefault 5.",
           "type": [
             "integer",
             "null"
