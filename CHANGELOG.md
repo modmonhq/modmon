@@ -53,6 +53,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the step stops with `MM_INGRESS_PROXY_DOWN`, which names the node, and the
   containers it was taking out get requests again. `mm doctor` reports the
   same problem.
+- A deployment creates again the containers of a service that run under
+  another AppArmor profile than new ones get on the host, such as a profile
+  an administrator had set before `mm target setup`, and the plan says so.
+  Such containers failed to start after a reboot once the old profile was
+  gone. `mm doctor` reports containers whose profile the kernel has not
+  loaded (`MM_APPARMOR_PROFILE`).
 
 ## [0.1.4] - 2026-11-26
 
