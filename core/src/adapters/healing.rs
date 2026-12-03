@@ -5,8 +5,9 @@
 //! deployments run here: one that has been unhealthy for its service's
 //! `after` is restarted through the daemon the way `mm service restart`
 //! does it, one container of a service at a time, never while a deployment
-//! holds the environment or a container of the service leaves. Past its
-//! limit a container is left alone and kept out of the answers.
+//! holds the environment or a container of the service leaves. Each restart
+//! that leaves it unhealthy makes the next wait longer. Past its limit a
+//! container is left alone and kept out of the answers.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -63,6 +64,7 @@ struct Seen {
     stack: String,
     service: String,
     unhealthy: bool,
+    healthy: bool,
 }
 
 impl Seen {
@@ -75,6 +77,13 @@ impl Seen {
             return None;
         }
         let state = &inspected["State"];
+        let running = state["Running"].as_bool().unwrap_or(false);
+        let health = |status: &str| {
+            running
+                && state["Health"]["Status"]
+                    .as_str()
+                    .is_some_and(|health| health.eq_ignore_ascii_case(status))
+        };
         Some(Self {
             id: inspected["Id"].as_str()?.to_owned(),
             name: inspected["Name"]
@@ -83,10 +92,8 @@ impl Seen {
                 .to_owned(),
             stack: label(crate::domain::ownership::LABEL_STACK)?,
             service: label("com.docker.compose.service")?,
-            unhealthy: state["Running"].as_bool().unwrap_or(false)
-                && state["Health"]["Status"]
-                    .as_str()
-                    .is_some_and(|health| health.eq_ignore_ascii_case("unhealthy")),
+            unhealthy: health("unhealthy"),
+            healthy: health("healthy"),
         })
     }
 }
@@ -240,6 +247,12 @@ impl Healer {
             .containers
             .retain(|id, _| containers.iter().any(|container| container.id == *id));
         for (id, record) in &mut history.containers {
+            if containers
+                .iter()
+                .any(|container| container.id == *id && container.healthy)
+            {
+                record.in_a_row = 0;
+            }
             let window = environment
                 .services
                 .iter()
@@ -265,9 +278,9 @@ impl Healer {
                 );
             }
         }
-        history
-            .containers
-            .retain(|_, record| !record.restarts.is_empty() || record.limit.is_some());
+        history.containers.retain(|_, record| {
+            !record.restarts.is_empty() || record.in_a_row > 0 || record.limit.is_some()
+        });
         if history != before {
             store::keep_history(&self.directory, scope, &history)?;
         }
@@ -312,6 +325,7 @@ impl Healer {
                     stack: service.stack.clone(),
                     service: service.service.clone(),
                     restarts: Vec::new(),
+                    in_a_row: 0,
                     limit: None,
                 });
             if record.limit.is_some() {
@@ -329,7 +343,7 @@ impl Healer {
                 at_unix_ms: now,
                 reason,
             };
-            match policy.step(unhealthy_ms, &restarts, now) {
+            match policy.step(unhealthy_ms, &restarts, record.in_a_row, now) {
                 HealthStep::Wait => {}
                 HealthStep::Limit { reason } => {
                     let event = event(reason);
@@ -388,17 +402,19 @@ impl Healer {
     ) -> Result<(), MmError> {
         let _writing = locked(&self.writing);
         let mut history = store::history(&self.directory, scope)?;
-        history
-            .containers
-            .entry(id.to_owned())
-            .or_insert_with(|| store::ContainerHistory {
-                stack: service.stack.clone(),
-                service: service.service.clone(),
-                restarts: Vec::new(),
-                limit: None,
-            })
-            .restarts
-            .push(event);
+        let record =
+            history
+                .containers
+                .entry(id.to_owned())
+                .or_insert_with(|| store::ContainerHistory {
+                    stack: service.stack.clone(),
+                    service: service.service.clone(),
+                    restarts: Vec::new(),
+                    in_a_row: 0,
+                    limit: None,
+                });
+        record.restarts.push(event);
+        record.in_a_row = record.in_a_row.saturating_add(1);
         store::keep_history(&self.directory, scope, &history)
     }
 

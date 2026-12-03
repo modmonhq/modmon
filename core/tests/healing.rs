@@ -92,21 +92,21 @@ fn a_look_waits_restarts_and_stops_at_the_limit_within_the_window() {
         window_ms: 3_600_000,
     };
     let now = 100 * MINUTE;
-    assert_eq!(policy.step(179_999, &[], now), HealthStep::Wait);
+    assert_eq!(policy.step(179_999, &[], 0, now), HealthStep::Wait);
     assert_eq!(
-        policy.step(190_000, &[], now),
+        policy.step(190_000, &[], 0, now),
         HealthStep::Restart {
             reason: "unhealthy for 3m10s".to_owned()
         }
     );
     assert_eq!(
-        policy.step(180_000, &[now - 10 * MINUTE], now),
+        policy.step(180_000, &[now - 10 * MINUTE], 0, now),
         HealthStep::Restart {
             reason: "unhealthy for 3m".to_owned()
         }
     );
     assert_eq!(
-        policy.step(180_000, &[now - 20 * MINUTE, now - 10 * MINUTE], now),
+        policy.step(180_000, &[now - 20 * MINUTE, now - 10 * MINUTE], 0, now),
         HealthStep::Limit {
             reason: "unhealthy for 3m after 2 restarts within 1h".to_owned()
         }
@@ -116,12 +116,74 @@ fn a_look_waits_restarts_and_stops_at_the_limit_within_the_window() {
         1
     );
     assert!(matches!(
-        policy.step(180_000, &[now - 61 * MINUTE, now - 10 * MINUTE], now),
+        policy.step(180_000, &[now - 61 * MINUTE, now - 10 * MINUTE], 0, now),
         HealthStep::Restart { .. }
     ));
     assert_eq!(spoken(90_000), "1m30s");
     assert_eq!(spoken(3_600_000), "1h");
     assert_eq!(spoken(500), "500ms");
+}
+
+#[test]
+fn each_restart_that_leaves_a_container_unhealthy_doubles_the_wait_until_it_stops() {
+    let policy = RestartPolicy::default();
+    let now = 1_000 * MINUTE;
+    assert_eq!(
+        (0..7)
+            .map(|in_a_row| spoken(policy.wait_ms(in_a_row)))
+            .collect::<Vec<_>>(),
+        ["3m", "6m", "12m", "24m", "30m", "30m", "30m"]
+    );
+    assert_eq!(
+        policy.step(10 * 60_000, &[now - 2 * MINUTE], 2, now),
+        HealthStep::Wait
+    );
+    assert_eq!(
+        policy.step(12 * 60_000, &[now - 2 * MINUTE], 2, now),
+        HealthStep::Restart {
+            reason: "unhealthy for 12m".to_owned()
+        }
+    );
+    let spread = [
+        now - 200 * MINUTE,
+        now - 150 * MINUTE,
+        now - 100 * MINUTE,
+        now - 50 * MINUTE,
+    ];
+    assert_eq!(
+        policy.recent(&spread, now),
+        1,
+        "the window alone never stops it"
+    );
+    assert_eq!(
+        policy.step(180_000, &spread, 4, now),
+        HealthStep::Wait,
+        "the fifth restart waits 30m"
+    );
+    assert_eq!(
+        policy.step(
+            180_000,
+            &[
+                now - 250 * MINUTE,
+                now - 200 * MINUTE,
+                now - 150 * MINUTE,
+                now - 100 * MINUTE,
+                now - 50 * MINUTE
+            ],
+            5,
+            now
+        ),
+        HealthStep::Limit {
+            reason: "unhealthy for 3m after 5 restarts in a row that did not make it healthy"
+                .to_owned()
+        }
+    );
+    let long = RestartPolicy {
+        after_ms: 45 * 60_000,
+        ..policy
+    };
+    assert_eq!(long.wait_ms(3), 45 * 60_000, "never shorter than after");
+    assert_eq!(policy.wait_ms(u32::MAX), 30 * 60_000);
 }
 
 const BACKEND: &str = "019c527b6242-production-backend";
@@ -340,11 +402,31 @@ fn a_node_keeps_what_it_watches_and_what_it_did_until_the_environment_goes() -> 
             stack: "app".to_owned(),
             service: "web".to_owned(),
             restarts: vec![event("app-1", 10, "unhealthy for 3m")],
+            in_a_row: 1,
             limit: None,
         },
     );
     keep_history(root, &scope, &kept)?;
     assert_eq!(history(root, &scope)?, kept);
+    let written = std::fs::read_dir(root.join("history"))?
+        .next()
+        .ok_or("no history file")??
+        .path();
+    let mut older: serde_json::Value = serde_json::from_slice(&std::fs::read(&written)?)?;
+    assert_eq!(older["containers"]["f".repeat(64)]["in-a-row"], 1);
+    if let Some(record) = older["containers"][&"f".repeat(64)].as_object_mut() {
+        record.remove("in-a-row");
+    }
+    std::fs::write(&written, serde_json::to_vec(&older)?)?;
+    assert_eq!(
+        history(root, &scope)?
+            .containers
+            .values()
+            .map(|record| record.in_a_row)
+            .collect::<Vec<_>>(),
+        [0],
+        "a record an older mmd wrote has no restarts in a row"
+    );
     keep_history(root, &scope, &History::default())?;
     assert_eq!(history(root, &scope)?, History::default());
     environment.services.clear();

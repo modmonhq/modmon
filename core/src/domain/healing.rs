@@ -13,9 +13,12 @@
 //!
 //! Each node's `mmd` looks at its own containers. One that has failed its
 //! health check for `after` is restarted the way `mm service restart` does
-//! it, one container of a service at a time. Past `max-restarts` within
-//! `window` the node stops restarting it and keeps it out of the answers
-//! while the service has another container to answer with. A container
+//! it, one container of a service at a time. Each restart that leaves it
+//! unhealthy doubles the wait before the next, up to [`LONGEST_WAIT`].
+//! Past `max-restarts` within `window`, or `max-restarts` in a row without
+//! the container becoming healthy, the node stops restarting it and keeps
+//! it out of the answers while the service has another container to answer
+//! with. A container
 //! without a health check is never unhealthy, so it is never restarted.
 
 use std::time::Duration;
@@ -33,6 +36,9 @@ pub const INVALID: &str = "MM_HEALTH";
 pub const DEFAULT_AFTER: Duration = Duration::from_secs(3 * 60);
 pub const DEFAULT_MAX_RESTARTS: u32 = 5;
 pub const DEFAULT_WINDOW: Duration = Duration::from_secs(60 * 60);
+/// The longest wait between two restarts of a container that stays
+/// unhealthy.
+pub const LONGEST_WAIT: Duration = Duration::from_secs(30 * 60);
 /// The shortest `after`: a health check needs a few runs to fail.
 pub const SHORTEST_AFTER: Duration = Duration::from_secs(10);
 
@@ -49,8 +55,9 @@ pub struct HealthConfig {
     /// `3m` (the default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<DurationSpec>,
-    /// How many restarts of one container within `window` before its node
-    /// stops restarting it; default 5.
+    /// How many restarts of one container within `window`, or in a row
+    /// without it becoming healthy, before its node stops restarting it;
+    /// default 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_restarts: Option<u32>,
     /// Default `1h`.
@@ -145,9 +152,11 @@ impl RestartPolicy {
 
     /// What one look at an unhealthy container decides: `unhealthy_ms` is
     /// how long it has failed its check, `restarts` when it was restarted
-    /// before, `now` the time of the look (milliseconds since the epoch).
+    /// before, `in_a_row` how many of its restarts left it unhealthy since
+    /// it was last healthy, `now` the time of the look (milliseconds since
+    /// the epoch).
     #[must_use]
-    pub fn step(&self, unhealthy_ms: u64, restarts: &[i64], now: i64) -> HealthStep {
+    pub fn step(&self, unhealthy_ms: u64, restarts: &[i64], in_a_row: u32, now: i64) -> HealthStep {
         if unhealthy_ms < self.after_ms {
             return HealthStep::Wait;
         }
@@ -161,9 +170,30 @@ impl RestartPolicy {
                 ),
             };
         }
+        if in_a_row >= self.max_restarts {
+            return HealthStep::Limit {
+                reason: format!(
+                    "unhealthy for {unhealthy} after {in_a_row} restarts in a row that did not make it healthy"
+                ),
+            };
+        }
+        if unhealthy_ms < self.wait_ms(in_a_row) {
+            return HealthStep::Wait;
+        }
         HealthStep::Restart {
             reason: format!("unhealthy for {unhealthy}"),
         }
+    }
+
+    /// How long a container stays unhealthy before its next restart, after
+    /// `in_a_row` restarts that left it unhealthy: `after`, doubled for
+    /// each, at most [`LONGEST_WAIT`] (or `after` when that is longer).
+    #[must_use]
+    pub fn wait_ms(&self, in_a_row: u32) -> u64 {
+        let longest = millis(LONGEST_WAIT).max(self.after_ms);
+        self.after_ms
+            .saturating_mul(1_u64.checked_shl(in_a_row).unwrap_or(u64::MAX))
+            .min(longest)
     }
 
     /// How many of `restarts` fall within the window that ends at `now`.

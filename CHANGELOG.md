@@ -34,6 +34,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `podman-restart.service` cannot start one of the host's existing
   containers. Setup goes on and prints a warning naming each container
   Podman could not start and why, also under `warnings` in `--format json`.
+- Staging a secret or variable on a cluster node no longer fails with
+  `MM_HOST_BUSY` while `mmd` restarts an unhealthy container or scales a
+  service; it still waits for a deployment.
+- A node's restarts of a container that stays unhealthy back off (`after`,
+  doubled after each restart, at most 30 minutes) and stop after
+  `max-restarts` restarts in a row with `MM_SERVICE_RESTART_LIMIT`, even when
+  they are spread wider than `window`.
 
 ## [0.1.4] - 2026-11-26
 

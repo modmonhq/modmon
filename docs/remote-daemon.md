@@ -1694,7 +1694,10 @@ remote environments; on this machine, check out the commit you want and run
 Other changes to a host take turns with a deployment's steps: an access sync,
 or deleting a shared volume, waits until the step that is running on that
 host is done, and then runs. Status, logs, `mm service exec`, and
-`mm deploy status` do not wait. While a change waits, its command prints
+`mm deploy status` do not wait. Staging a secret or variable
+(`mm secret set`, `mm env set`) waits for a deployment, but not for a node's
+own restart of an unhealthy container or an autoscale step: staging changes
+no running container. While a change waits, its command prints
 every 15 seconds what it waits behind. A change that is still waiting when its
 own time is nearly up (half an hour for an access sync) fails with
 `MM_HOST_BUSY`, which says whose operation is in its way and since when;
@@ -2756,7 +2759,7 @@ modules:
         health:
           on-failure: restart # default; none leaves it as it is
           after: 3m # how long it stays unhealthy first; at least 10s
-          max-restarts: 5 # within window, then stop and report
+          max-restarts: 5 # within window or in a row, then stop and report
           window: 1h
 ```
 
@@ -2767,8 +2770,14 @@ or its convergence), while a container of the service leaves (an update's
 or autoscale's drain), or one that is leaving itself. It waits until the
 deployment is over and looks again.
 
-A container restarted `max-restarts` times within `window` that fails again
-is left alone: its node stops restarting it, writes `MM_SERVICE_RESTART_LIMIT`
+Each restart that leaves the container unhealthy doubles how long the node
+waits before the next one: `after`, then twice `after`, four times, and so on,
+at most 30 minutes. With the defaults that is 3, 6, 12, 24 and 30 minutes. The
+wait starts again from `after` once the container is healthy.
+
+A container restarted `max-restarts` times within `window`, or `max-restarts`
+times in a row without becoming healthy in between, that fails again is left
+alone: its node stops restarting it, writes `MM_SERVICE_RESTART_LIMIT`
 to its audit log, and keeps it out of the names and the routes while another
 container of the service can take its requests, even when its check passes
 again for a moment. When no other container of the service can (none is

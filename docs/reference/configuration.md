@@ -426,8 +426,10 @@ both and runs one container. See
 `health` says what the node does with a container of the service whose
 health check (its Compose `healthcheck:`) keeps failing, on a cluster
 target. Without it the node restarts a container that has been unhealthy for
-`after` (`3m`, at least `10s`) as `mm service restart` does, one at a time;
-past `max-restarts` (`5`) restarts within `window` (`1h`) it leaves the
+`after` (`3m`, at least `10s`) as `mm service restart` does, one at a time,
+doubling the wait after each restart that leaves it unhealthy (at most 30
+minutes); past `max-restarts` (`5`) restarts within `window` (`1h`), or
+`max-restarts` restarts in a row without becoming healthy, it leaves the
 container alone, keeps it out of the names and routes while another
 container of the service can take its requests, and reports
 `MM_SERVICE_RESTART_LIMIT`. `on-failure: none` turns it off. A value it
