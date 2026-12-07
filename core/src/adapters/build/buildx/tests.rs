@@ -10,6 +10,8 @@ use crate::domain::build::{
     BuildDependencyReference, BuildReusePolicy, FirstPartyBuildEdge, ResolvedBuildDependency,
 };
 
+#[path = "tests/content.rs"]
+mod content;
 #[cfg(unix)]
 #[path = "tests/environment.rs"]
 mod environment;
@@ -613,49 +615,6 @@ fn operation_secret_archive_and_directory_helpers_fail_closed_and_replace_regula
     let malformed = operation.join("malformed.tar");
     fs::write(&malformed, b"not a tar archive")?;
     assert!(extract_oci_layout(&malformed, &operation).is_err());
-    drop(guard);
-    Ok(())
-}
-
-#[tokio::test]
-async fn published_variant_uses_push_without_requiring_a_local_archive()
--> Result<(), Box<dyn std::error::Error>> {
-    let project = crate::test_support::tempdir()?;
-    fs::create_dir(project.path().join("app"))?;
-    fs::write(project.path().join("app/Dockerfile"), "FROM scratch\n")?;
-    let artifacts = crate::test_support::tempdir()?;
-    let builder = DockerBuildxBuilder::new(
-        Arc::new(MaterializingBuildProcess {
-            digest: digest('9'),
-        }),
-        artifacts.path().join("builds"),
-    );
-    let operation_id = crate::domain::operation::OperationId::new();
-    let guard = builder.begin_operation(operation_id)?;
-    let unit = live_unit(project.path(), "app", "example.test/app")?;
-    let variant = ImageBuildVariantPlan {
-        target: None,
-        tag_suffix: String::new(),
-        tags: vec!["published".to_owned()],
-        stage: None,
-        args: BTreeMap::new(),
-    };
-    let image = builder
-        .build_variant(BuildVariantRequest {
-            operation_id,
-            project_root: project.path(),
-            plan_hash: &"2".repeat(64),
-            platforms: &["linux/amd64".to_owned()],
-            publish: true,
-            unit: &unit,
-            variant: &variant,
-            secrets: &BTreeMap::new(),
-            dependencies: &[],
-            upstream_contexts: &[],
-            engine: None,
-        })
-        .await?;
-    assert!(image.archive.is_none());
     drop(guard);
     Ok(())
 }

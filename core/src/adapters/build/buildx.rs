@@ -25,6 +25,7 @@ use crate::domain::secret::SecretMaterial;
 
 const MAX_METADATA_BYTES: usize = 1024 * 1024;
 
+mod content;
 mod engine;
 mod failure;
 
@@ -122,6 +123,12 @@ impl ImageBuilder for DockerBuildxBuilder {
             .await);
         }
         let digest = read_digest(&staging.metadata_path)?;
+        let (digest, reused) = if publish {
+            self.keep_identical(&unit.image, digest, &variant.tags)
+                .await?
+        } else {
+            (digest, false)
+        };
         let archive = if publish {
             None
         } else {
@@ -147,7 +154,7 @@ impl ImageBuilder for DockerBuildxBuilder {
             execution_fingerprint: String::new(),
             secret_revisions: BTreeMap::new(),
             archive,
-            reused: false,
+            reused,
         })
     }
 

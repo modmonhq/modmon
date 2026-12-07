@@ -18,6 +18,7 @@ set -eu
 [ "$1" = buildx ]
 shift
 digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+image=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 case "$1" in
   build)
     [ "${DOCKER_BUILDKIT-}" = '1' ]
@@ -49,7 +50,15 @@ case "$1" in
     [ "${DOCKER_BUILDKIT+present}" != present ]
     case "$2" in
       create) exit 0 ;;
-      inspect) printf '{"digest":"%s"}' "$digest" ;;
+      inspect)
+        if [ "$3" != --raw ]; then
+          printf '{"digest":"%s"}' "$digest"
+        elif [ "$4" = "example.test/app@$digest" ]; then
+          printf '{"manifests":[{"digest":"%s","platform":{"os":"linux","architecture":"amd64"}}]}' "$image"
+        else
+          printf 'ERROR: %s: not found\n' "$4" >&2
+          exit 1
+        fi ;;
       *) exit 2 ;;
     esac
     ;;
