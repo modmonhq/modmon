@@ -5383,6 +5383,15 @@ impl EnvironmentArtifactStore for FailingEnvironmentArtifactStore {
     fn discard(&self, operation_id: OperationId) -> Result<(), MmError> {
         self.inner.discard(operation_id)
     }
+
+    fn limit_overlays(
+        &self,
+        bundle: &PreparedEnvironmentBundle,
+        overlays: &[PathBuf],
+        services: &BTreeSet<String>,
+    ) -> Result<Vec<PathBuf>, MmError> {
+        self.inner.limit_overlays(bundle, overlays, services)
+    }
 }
 
 struct Fixture {
@@ -6261,6 +6270,7 @@ impl LocalDeploymentRuntime for FakeRuntime {
     async fn apply(&self, target: &RuntimeTarget) -> Result<(), MmError> {
         self.record(format!("apply:{}", target.stack_name))?;
         self.mutation()?;
+        compose_project(target)?;
         if target.stack_name == "app" {
             self.inspect_environment_delivery(target)?;
             if self.block_app_apply.load(Ordering::SeqCst) {
@@ -6293,6 +6303,7 @@ impl LocalDeploymentRuntime for FakeRuntime {
     async fn apply_keeping_other_services(&self, target: &RuntimeTarget) -> Result<(), MmError> {
         self.record(format!("up:{}", target.stack_name))?;
         self.mutation()?;
+        compose_project(target)?;
         let mut services = BTreeSet::new();
         for file in &target.compose_files {
             let text = fs::read_to_string(file).map_err(|source| MmError::Io {
@@ -6350,6 +6361,7 @@ impl LocalDeploymentRuntime for FakeRuntime {
             services.join(",")
         ))?;
         self.mutation()?;
+        compose_project(target)?;
         self.note_scaled(
             format!("ahead:{}", services.join(",")),
             target,
@@ -6699,6 +6711,45 @@ environments:
         ),
     )?;
     Ok(())
+}
+
+/// Refuses, as Compose does, a project with a service that no file gives
+/// an image or a build.
+fn compose_project(target: &RuntimeTarget) -> Result<(), MmError> {
+    let mut named = BTreeSet::new();
+    let mut made = BTreeSet::new();
+    for file in &target.compose_files {
+        let text = fs::read_to_string(file).map_err(|source| MmError::Io {
+            context: format!("reading {}", file.display()),
+            source,
+        })?;
+        let compose: serde_yaml_ng::Value =
+            serde_yaml_ng::from_str(&text).map_err(|error| MmError::RuntimeResponse {
+                message: error.to_string(),
+            })?;
+        let services = compose
+            .get("services")
+            .and_then(serde_yaml_ng::Value::as_mapping)
+            .into_iter()
+            .flatten();
+        for (name, service) in services {
+            let Some(name) = name.as_str() else {
+                continue;
+            };
+            named.insert(name.to_owned());
+            if service.get("image").is_some() || service.get("build").is_some() {
+                made.insert(name.to_owned());
+            }
+        }
+    }
+    match named.difference(&made).next() {
+        Some(service) => Err(MmError::RuntimeResponse {
+            message: format!(
+                "service \"{service}\" has neither an image nor a build context specified: invalid compose project"
+            ),
+        }),
+        None => Ok(()),
+    }
 }
 
 fn regular_files(root: &Path) -> Result<Vec<PathBuf>, MmError> {
