@@ -324,7 +324,7 @@ With `--cache-only`, the receipt may be a build of any commit, and mm only
 records its images for reuse: a later `mm build --publish` retags an unchanged
 module's image instead of rebuilding it. A cache-only import never selects
 deployment images. Use it on a fresh CI runner, where `mm build --publish` has
-no local record of earlier builds and does not search the registry for them.
+no local record of earlier builds and would build every module again.
 Images of modules with build secrets that are not credential-only, or whose
 image repository has changed, are not recorded for reuse.
 
@@ -333,6 +333,48 @@ A receipt is not signed. Its hash detects a damaged file, but whoever runs
 repositories the commit configures. That needs `deploy` access to the
 environment, and the host's audit log records the receipt hash and every
 digest. See [deploy from CI](../remote-daemon.md#deploy-from-ci).
+
+### Leave unchanged services running
+
+When a module's files and build settings have not changed,
+`mm build --publish` publishes it under the digest it had before, so the next
+deployment leaves its containers running. You need BuildKit 0.13 or later in
+the Buildx builder; `docker buildx ls` shows the version, and
+`docker buildx create --use` starts a builder with a current one. An older
+BuildKit silently ignores mm's request to fix file timestamps, so its images
+change on every build.
+
+mm builds each image reproducibly: it passes the build argument
+`SOURCE_DATE_EPOCH=0` and sets the timestamps of files in the image to that
+time, so the image's creation time shows 1970-01-01. To use another fixed
+time, set `SOURCE_DATE_EPOCH` in the module's `build.args`, and mm passes your
+value instead. A value that changes with every commit, such as the commit
+time, changes every image.
+
+A published build also carries provenance and SBOM attestations, which record
+when and how it ran, so the index that holds the images gets a new digest on
+every build. mm therefore compares the images themselves: after the push, it
+tags the index in the module's repository with `mm-content-` and a hash of
+the images for each platform. When an earlier build already holds that tag,
+mm moves the build's tags back to the earlier index and keeps its digest, and
+the build reports the module as unchanged:
+
+```text
+Completed image build BUILD_PLAN_HASH
+  api:default -> registry.example.com/acme/api@sha256:... (unchanged)
+```
+
+In JSON output the image has `"reused": true`. The earlier index keeps the
+provenance and SBOM of the build that first published it.
+
+Dockerfile steps that give a different result each time still change the
+image, and its services are redeployed. Examples are `apt-get update` with
+unpinned package versions, downloads of a moving version, and build times
+written into files. So does a Dockerfile that declares `ARG VERSION`: mm sets
+it from Git, usually to the short commit hash. The build itself still runs on
+every publish. To skip it for modules whose inputs have not changed, import an
+earlier receipt with `mm build import --cache-only` first, as described in
+[Import a build](#import-a-build).
 
 ### Change runtime environment variables
 

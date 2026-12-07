@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- `mm build --publish` builds images reproducibly and keeps the earlier digest
+  of a module whose images did not change, through an `mm-content-…` tag in
+  its repository, so deployments leave its containers running. It needs
+  BuildKit 0.13 or later; the first publish after upgrading changes every
+  digest once.
+
 ### Fixed
 
 - A rollback removes a service the failed deployment added to a stack and puts
