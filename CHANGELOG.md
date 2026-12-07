@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A rollback removes a service the failed deployment added to a stack and puts
+  the rest back. It used to fail with "has neither an image nor a build context
+  specified" when that service mounted a secret file, leaving the rollout
+  `running` and the new container answering its name (#127). Hosts need `mmd`
+  0.1.6.
+
 ## [0.1.5] - 2026-12-03
 
 Remote protocol: 1. Every change in this release is additive: `mm` 0.1.5

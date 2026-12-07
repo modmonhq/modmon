@@ -64,6 +64,8 @@ mod pull_order;
 #[path = "deployment/route_adoption.rs"]
 mod route_adoption;
 
+#[path = "deployment/added_service.rs"]
+mod added_service;
 #[path = "deployment/draining.rs"]
 mod draining;
 #[path = "deployment/first_failure.rs"]

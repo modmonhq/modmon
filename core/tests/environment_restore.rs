@@ -78,3 +78,30 @@ fn an_overlay_that_names_a_service_the_earlier_files_lack_is_limited_to_theirs()
     );
     Ok(())
 }
+
+#[test]
+fn a_runtime_secret_overlay_beside_the_bundle_is_limited_into_the_bundle() -> TestResult {
+    let home = temp_dirs::tempdir()?;
+    let root = home.path().join("env").join("operation");
+    fs::create_dir_all(&root)?;
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+    let rollback = home.path().join("runtime-secrets/operation/rollback");
+    fs::create_dir_all(&rollback)?;
+    let overlay = rollback.join("app.secrets.compose.yaml");
+    let text = "services:\n  web:\n    secrets: [{source: mm_secret_a, target: database-password}]\n  controller:\n    secrets: [{source: mm_secret_a, target: database-password}]\nsecrets:\n  mm_secret_a: {file: /run/mm/revision}\n";
+    fs::write(&overlay, text)?;
+    let earlier = BTreeSet::from(["web".to_owned(), "worker".to_owned()]);
+
+    let limited = limited_overlays(&root, std::slice::from_ref(&overlay), &earlier)?;
+
+    let [copy] = limited.as_slice() else {
+        return Err(format!("one overlay: {limited:?}").into());
+    };
+    assert_eq!(copy.parent(), Some(root.as_path()));
+    let written = fs::read_to_string(copy)?;
+    assert_eq!(names(&written)?, ["web"]);
+    assert!(written.contains("/run/mm/revision"), "{written}");
+    assert_eq!(fs::metadata(copy)?.permissions().mode() & 0o777, 0o600);
+    assert_eq!(fs::read_to_string(&overlay)?, text);
+    Ok(())
+}
