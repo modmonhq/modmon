@@ -72,7 +72,7 @@ impl ProcessRunner for RecordingProcess {
         if let Some(output_index) = arguments.iter().position(|argument| argument == "--output") {
             let output = arguments
                 .get(output_index + 1)
-                .and_then(|argument| argument.strip_prefix("type=oci,dest="))
+                .and_then(|argument| oci_destination(argument))
                 .ok_or_else(|| MmError::State {
                     message: "test command omitted OCI output".to_owned(),
                 })?;
@@ -241,22 +241,23 @@ impl ProcessRunner for MaterializingBuildProcess {
             context: "writing test build metadata".to_owned(),
             source,
         })?;
-        if let Some(output) = arguments
+        if let Some(archive) = arguments
             .windows(2)
             .find(|pair| pair[0] == "--output")
-            .map(|pair| pair[1].as_str())
+            .and_then(|pair| oci_destination(&pair[1]))
         {
-            let archive = output
-                .strip_prefix("type=oci,dest=")
-                .ok_or_else(|| MmError::Build {
-                    message: "test build output was not OCI".to_owned(),
-                })?;
             write_oci_archive(Path::new(archive), true, false).map_err(|error| MmError::Build {
                 message: error.to_string(),
             })?;
         }
         Ok(queued_output(0, "", ""))
     }
+}
+
+fn oci_destination(output: &str) -> Option<&str> {
+    output
+        .strip_prefix("type=oci,dest=")?
+        .strip_suffix(",rewrite-timestamp=true")
 }
 
 #[async_trait]
@@ -656,6 +657,101 @@ async fn published_variant_uses_push_without_requiring_a_local_archive()
         .await?;
     assert!(image.archive.is_none());
     drop(guard);
+    Ok(())
+}
+
+fn values<'a>(arguments: &'a [String], flag: &str) -> Vec<&'a str> {
+    arguments
+        .windows(2)
+        .filter(|pair| pair[0] == flag)
+        .map(|pair| pair[1].as_str())
+        .collect()
+}
+
+#[test]
+fn build_command_defaults_the_epoch_and_rewrites_timestamps()
+-> Result<(), Box<dyn std::error::Error>> {
+    let project = crate::test_support::tempdir()?;
+    fs::create_dir(project.path().join("app"))?;
+    fs::write(project.path().join("app/Dockerfile"), "FROM scratch\n")?;
+    let artifacts = crate::test_support::tempdir()?;
+    let builder = DockerBuildxBuilder::new(
+        Arc::new(RecordingProcess::default()),
+        artifacts.path().join("builds"),
+    );
+    let operation_id = crate::domain::operation::OperationId::new();
+    let _guard = builder.begin_operation(operation_id)?;
+    let mut unit = live_unit(project.path(), "app", "example.test/app")?;
+    let mut variant = ImageBuildVariantPlan {
+        target: None,
+        tag_suffix: String::new(),
+        tags: vec!["test".to_owned()],
+        stage: None,
+        args: BTreeMap::new(),
+    };
+    let arguments = |unit: &ImageBuildUnitPlan,
+                     variant: &ImageBuildVariantPlan,
+                     publish: bool|
+     -> Result<Vec<String>, MmError> {
+        let request = BuildVariantRequest {
+            operation_id,
+            project_root: project.path(),
+            plan_hash: &"3".repeat(64),
+            platforms: &["linux/amd64".to_owned()],
+            publish,
+            unit,
+            variant,
+            secrets: &BTreeMap::new(),
+            dependencies: &[],
+            upstream_contexts: &[],
+            engine: None,
+        };
+        let staging = prepare_build_staging(&builder.artifacts, &request)?;
+        let command = build_command("docker", &request, &staging)?;
+        Ok(command.arguments().map(str::to_owned).collect())
+    };
+
+    let published = arguments(&unit, &variant, true)?;
+    assert_eq!(
+        values(&published, "--output"),
+        ["type=image,push=true,rewrite-timestamp=true"]
+    );
+    assert!(!published.iter().any(|argument| argument == "--push"));
+    for kept in ["--provenance=mode=max", "--sbom=true"] {
+        assert!(published.iter().any(|argument| argument == kept));
+    }
+    assert_eq!(values(&published, "--tag"), ["example.test/app:test"]);
+    assert_eq!(
+        values(&published, "--build-arg"),
+        ["SOURCE_DATE_EPOCH=0", "VERSION=build-graph-version"]
+    );
+
+    let archived = arguments(&unit, &variant, false)?;
+    let output = values(&archived, "--output");
+    assert_eq!(output.len(), 1);
+    assert!(
+        oci_destination(output[0])
+            .is_some_and(|destination| destination.ends_with("image.oci.tar"))
+    );
+    assert!(values(&archived, "--build-arg").contains(&"SOURCE_DATE_EPOCH=0"));
+
+    unit.args
+        .insert("SOURCE_DATE_EPOCH".to_owned(), "1700000000".to_owned());
+    assert_eq!(
+        values(&arguments(&unit, &variant, true)?, "--build-arg"),
+        [
+            "SOURCE_DATE_EPOCH=1700000000",
+            "VERSION=build-graph-version"
+        ]
+    );
+    unit.args.remove("SOURCE_DATE_EPOCH");
+    variant
+        .args
+        .insert("SOURCE_DATE_EPOCH".to_owned(), "42".to_owned());
+    assert_eq!(
+        values(&arguments(&unit, &variant, false)?, "--build-arg"),
+        ["SOURCE_DATE_EPOCH=42", "VERSION=build-graph-version"]
+    );
     Ok(())
 }
 

@@ -28,8 +28,12 @@ case "$1" in
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --metadata-file) metadata=$2; shift ;;
-        --output) archive=${2#type=oci,dest=}; shift ;;
-        --push) publish=true ;;
+        --output)
+          case "$2" in
+            type=image,push=true,rewrite-timestamp=true) publish=true ;;
+            *) archive=${2#type=oci,dest=}; archive=${archive%,rewrite-timestamp=true} ;;
+          esac
+          shift ;;
       esac
       shift
     done
