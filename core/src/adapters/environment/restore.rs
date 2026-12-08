@@ -1,5 +1,5 @@
-//! The environment of a plan put back onto the stack files of an earlier
-//! deployment.
+//! The environment and runtime secrets of a plan put back onto the stack
+//! files of an earlier deployment.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -7,16 +7,15 @@ use std::path::{Path, PathBuf};
 
 use crate::domain::error::MmError;
 
-/// The `overlays` under `root` (a bundle's directory), each limited to
-/// `services`.
+/// The `overlays`, each limited to `services`.
 ///
 /// A rollback puts back the stack files of the last deployment with the
-/// environment of the plan at hand, whose values are resolved from the
-/// configuration now. When that plan's stack has a service the earlier
-/// files do not define, Compose refuses the whole stack, since the service
-/// would have no image. An overlay that names such a service is copied
-/// beside itself without it; an overlay that names none, and a file outside
-/// `root`, is returned as it is.
+/// environment and runtime secrets of the plan at hand, whose values are
+/// resolved from the configuration now. When that plan's stack has a
+/// service the earlier files do not define, Compose refuses the whole
+/// stack, since the service would have no image. An overlay that names such
+/// a service is copied into `root` (a bundle's directory) without it; an
+/// overlay that names none is returned as it is.
 pub fn limited_overlays(
     root: &Path,
     overlays: &[PathBuf],
@@ -29,11 +28,7 @@ pub fn limited_overlays(
 }
 
 fn limited(root: &Path, overlay: &Path, services: &BTreeSet<String>) -> Result<PathBuf, MmError> {
-    let Some(name) = overlay
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|_| overlay.parent() == Some(root))
-    else {
+    let Some(name) = overlay.file_name().and_then(|name| name.to_str()) else {
         return Ok(overlay.to_path_buf());
     };
     let text = fs::read_to_string(overlay).map_err(|source| MmError::Io {

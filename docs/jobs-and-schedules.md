@@ -246,7 +246,8 @@ jobs:
   before its service is started or replaced on any node. Those services start
   first; everything else in the stack waits for the job. If the job fails,
   the deployment stops there: the services that started first go back to
-  the previous version, and everything else keeps running untouched.
+  the previous version (one the previous version did not have is removed),
+  and everything else keeps running untouched.
 - `after-deploy` runs on every deployment once it converged. If it fails,
   the deployment stays and `mm deploy` exits non-zero with the job's output.
 - `once` starts the first time the environment is deployed with the job,

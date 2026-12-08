@@ -44,11 +44,12 @@ pub trait EnvironmentArtifactStore: Send + Sync {
     /// Removes the bundle of an operation whose step ended before it disposed it.
     fn discard(&self, operation_id: OperationId) -> Result<(), MmError>;
 
-    /// The `overlays` of `bundle` limited to `services`, for putting back
-    /// the stack files of an earlier deployment with the environment of a
-    /// plan whose stack has more services: Compose refuses a stack whose
-    /// overlay names a service its files do not define. An overlay that
-    /// names no other service is returned as it is.
+    /// The `overlays` limited to `services`, for putting back the stack
+    /// files of an earlier deployment with the environment and runtime
+    /// secrets of a plan whose stack has more services: Compose refuses a
+    /// stack whose overlay names a service its files do not define. A
+    /// limited copy is kept in `bundle`; an overlay that names no other
+    /// service is returned as it is.
     fn limit_overlays(
         &self,
         _bundle: &PreparedEnvironmentBundle,

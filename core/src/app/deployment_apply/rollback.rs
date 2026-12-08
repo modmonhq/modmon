@@ -92,7 +92,8 @@ impl DeploymentService {
     /// changed it: whole (always, for a stack the plan drops), only the
     /// `ahead` services its jobs had started, or not at all. A stack no step reached keeps running untouched: the
     /// environment is compiled from the newer configuration, so applying
-    /// the previous files again would still change its services.
+    /// the previous files again would still change its services. In a stack
+    /// it puts back, a service the plan added is removed.
     async fn restore_stack(
         &self,
         plan: &DeploymentPlan,
@@ -103,8 +104,9 @@ impl DeploymentService {
     ) -> Result<(), MmError> {
         let mut runtime_target =
             stack_runtime_target(previous, target, stack, environment_bundle, true);
-        // The environment is the plan's: its overlays may name a service
-        // the previous files do not define, which Compose refuses.
+        // The environment and runtime secrets are the plan's: their overlays
+        // may name a service the previous files do not define, which Compose
+        // refuses.
         if let Some(bundle) = environment_bundle {
             let overlays =
                 (runtime_target.compose_files).split_off(stack.artifact.compose_files.len());
@@ -125,6 +127,9 @@ impl DeploymentService {
             .any(|kept| kept.compose_project_name == stack.compose_project_name);
         // Each scaled service keeps the containers it runs (`apply_counts`).
         let counts = self.apply_counts(previous, &runtime_target).await?;
+        let known = |service: &String| {
+            (stack.artifact.manifest.services.iter()).any(|ran| ran.service == *service)
+        };
         let Some(changes) = changes.filter(|changes| !dropped && !changes.whole(&stack.stack))
         else {
             // What the step started leaves first where another node serves
@@ -137,27 +142,44 @@ impl DeploymentService {
             {
                 return Err(error);
             }
-            return self
+            let restored = self
                 .ports
                 .runtime
                 .apply_scaled(&runtime_target, &counts, false)
                 .await;
+            let added = (plan.stacks.iter())
+                .filter(|kept| kept.compose_project_name == stack.compose_project_name)
+                .flat_map(|kept| &kept.artifact.manifest.services)
+                .filter(|service| !service.is_job_only())
+                .map(|service| service.service.clone())
+                .filter(|service| !known(service))
+                .collect::<Vec<_>>();
+            let removed = self.remove_added(&runtime_target, &added).await;
+            return restored.and(removed);
         };
         if !changes.ahead_only(&stack.stack) {
             return Ok(());
         }
-        // A service the previous files do not have is left running.
-        let services = plan
-            .rollout
-            .ahead
-            .iter()
+        let (services, added): (Vec<_>, Vec<_>) = (plan.rollout.ahead.iter())
             .filter(|placed| placed.stack == stack.stack)
-            .filter(|placed| {
-                let known = &stack.artifact.manifest.services;
-                known.iter().any(|known| known.service == placed.service)
-            })
             .map(|placed| placed.service.clone())
-            .collect::<Vec<_>>();
+            .partition(known);
+        let restored = self
+            .restore_ahead(previous, &runtime_target, stack, (&services, &counts))
+            .await;
+        let removed = self.remove_added(&runtime_target, &added).await;
+        restored.and(removed)
+    }
+
+    /// Puts back `services`, the `ahead` services of `stack` that an ahead
+    /// step had started.
+    async fn restore_ahead(
+        &self,
+        previous: &DeploymentPlan,
+        runtime_target: &RuntimeTarget,
+        stack: &DeploymentStackPlan,
+        (services, counts): (&[String], &BTreeMap<String, u32>),
+    ) -> Result<(), MmError> {
         if services.is_empty() {
             return Ok(());
         }
@@ -165,11 +187,27 @@ impl DeploymentService {
             .map(|known| known.service.clone())
             .filter(|service| !services.contains(service))
             .collect::<Vec<_>>();
-        self.retire_outdated(previous, &runtime_target, stack, &others)
+        self.retire_outdated(previous, runtime_target, stack, &others)
             .await?;
         self.ports
             .runtime
-            .apply_services(&runtime_target, &services, &counts)
+            .apply_services(runtime_target, services, counts)
+            .await
+    }
+
+    /// Removes the containers of `services`, which the previous deployment
+    /// did not run, as a deployment removes a service it no longer has.
+    async fn remove_added(
+        &self,
+        runtime_target: &RuntimeTarget,
+        services: &[String],
+    ) -> Result<(), MmError> {
+        if services.is_empty() {
+            return Ok(());
+        }
+        self.ports
+            .runtime
+            .remove_services(runtime_target, services, false)
             .await
     }
 
