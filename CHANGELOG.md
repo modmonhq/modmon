@@ -6,13 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-07
+
+Remote protocol: 1. Every change in this release is additive: `mm` 0.1.6
+works with hosts on 0.1.2 through 0.1.5, and hosts on 0.1.6 keep serving
+`mm` 0.1.2 through 0.1.5. Rollbacks run on the host, so the rollback fix
+needs `mmd` 0.1.6 there.
+
 ### Changed
 
 - `mm build --publish` builds images reproducibly and keeps the earlier digest
   of a module whose images did not change, through an `mm-content-…` tag in
   its repository, so deployments leave its containers running. It needs
   BuildKit 0.13 or later; the first publish after upgrading changes every
-  digest once.
+  digest once (#128).
 
 ### Fixed
 
@@ -21,6 +28,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   specified" when that service mounted a secret file, leaving the rollout
   `running` and the new container answering its name (#127). Hosts need `mmd`
   0.1.6.
+
+### Security
+
+- `serde_json` 1.0.157 fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650 in `mm`
+  and `mmd`.
 
 ## [0.1.5] - 2026-12-03
 
