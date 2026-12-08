@@ -836,6 +836,7 @@ fn dependency_evidence_requires_exact_unique_immutable_upstream_digests() -> Res
     Ok(())
 }
 
+mod content;
 mod fingerprint_contracts;
 
 /// The plan `environment` makes from `receipt`'s units after `change`.

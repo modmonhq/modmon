@@ -25,6 +25,7 @@ use crate::domain::secret::SecretMaterial;
 
 const MAX_METADATA_BYTES: usize = 1024 * 1024;
 
+mod content;
 mod engine;
 mod failure;
 
@@ -122,6 +123,12 @@ impl ImageBuilder for DockerBuildxBuilder {
             .await);
         }
         let digest = read_digest(&staging.metadata_path)?;
+        let (digest, reused) = if publish {
+            self.keep_identical(&unit.image, digest, &variant.tags)
+                .await?
+        } else {
+            (digest, false)
+        };
         let archive = if publish {
             None
         } else {
@@ -147,7 +154,7 @@ impl ImageBuilder for DockerBuildxBuilder {
             execution_fingerprint: String::new(),
             secret_revisions: BTreeMap::new(),
             archive,
-            reused: false,
+            reused,
         })
     }
 
@@ -307,17 +314,22 @@ fn build_command(
         .current_dir(request.project_root)
         .environment("DOCKER_BUILDKIT", "1")
         .timeout(Duration::from_secs(2 * 60 * 60));
-    command = if request.publish {
-        command.arg("--push")
+    command = command.arg("--output").arg(if request.publish {
+        "type=image,push=true,rewrite-timestamp=true".to_owned()
     } else {
-        command
-            .arg("--output")
-            .arg(format!("type=oci,dest={}", staging.archive.display()))
-    };
+        format!(
+            "type=oci,dest={},rewrite-timestamp=true",
+            staging.archive.display()
+        )
+    });
     if let Some(stage) = request.variant.dockerfile_stage() {
         command = command.arg("--target").arg(stage);
     }
-    for (name, value) in request.unit.variant_args(request.variant) {
+    let args = request.unit.variant_args(request.variant);
+    if !args.contains_key("SOURCE_DATE_EPOCH") {
+        command = command.arg("--build-arg").arg("SOURCE_DATE_EPOCH=0");
+    }
+    for (name, value) in args {
         command = command.arg("--build-arg").arg(format!("{name}={value}"));
     }
     for (index, upstream) in request.upstream_contexts.iter().enumerate() {

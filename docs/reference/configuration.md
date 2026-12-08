@@ -599,7 +599,9 @@ A name there that matches nothing is the warning `MM_DEVELOPMENT_UNIT`. See
 [run part of a large project](../onboarding.md#run-part-of-a-large-project).
 
 Build `args` are public values; names that look secret are rejected and belong
-under `build.secrets`.
+under `build.secrets`. mm passes `SOURCE_DATE_EPOCH=0` unless `args` sets
+`SOURCE_DATE_EPOCH`; see [leave unchanged services
+running](../concepts/builds-and-deployments.md#leave-unchanged-services-running).
 
 `credential-only-secrets` lists keys of `build.secrets` that only authenticate
 fetching inputs, such as a package registry token. They are still mounted, but
