@@ -287,6 +287,17 @@ impl ProcessRunner for SnapshotListing {
         let failed = |message: &str| MmError::State {
             message: message.to_owned(),
         };
+        if arguments.iter().any(|argument| argument == "imagetools") {
+            return Ok(CommandOutput {
+                code: Some(0),
+                stdout: Zeroizing::new(
+                    r#"{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json"}"#
+                        .to_owned(),
+                ),
+                stderr: Zeroizing::new(String::new()),
+                truncated: false,
+            });
+        }
         let metadata = arguments
             .iter()
             .position(|argument| argument == "--metadata-file")
