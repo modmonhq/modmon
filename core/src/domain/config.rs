@@ -171,6 +171,14 @@ pub struct GateConfig {
 pub struct BuildConfig {
     pub platforms: Vec<String>,
     pub tag_strategy: BuildTagStrategy,
+    /// BuildKit `--cache-from` specs inherited by modules that do not set
+    /// their own `build.cache-from`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cache_from: Vec<String>,
+    /// BuildKit `--cache-to` specs inherited by published module builds that
+    /// do not set their own `build.cache-to`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cache_to: Vec<String>,
 }
 
 impl Default for BuildConfig {
@@ -178,6 +186,8 @@ impl Default for BuildConfig {
         Self {
             platforms: vec!["linux/amd64".to_owned(), "linux/arm64".to_owned()],
             tag_strategy: BuildTagStrategy::Auto,
+            cache_from: Vec::new(),
+            cache_to: Vec::new(),
         }
     }
 }
@@ -405,6 +415,14 @@ pub struct ModuleBuildConfig {
     pub depends_on: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_inputs: Vec<PathBuf>,
+    /// BuildKit `--cache-from` specs for this module; replaces top-level
+    /// `build.cache-from` when non-empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cache_from: Vec<String>,
+    /// BuildKit `--cache-to` specs for published builds of this module;
+    /// replaces top-level `build.cache-to` when non-empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cache_to: Vec<String>,
 }
 
 impl Default for ModuleBuildConfig {
@@ -421,6 +439,8 @@ impl Default for ModuleBuildConfig {
             credential_only_secrets: Vec::new(),
             depends_on: BTreeMap::new(),
             extra_inputs: Vec::new(),
+            cache_from: Vec::new(),
+            cache_to: Vec::new(),
         }
     }
 }

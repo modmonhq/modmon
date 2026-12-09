@@ -323,6 +323,20 @@
           },
           "default": {}
         },
+        "cache-from": {
+          "description": "BuildKit `--cache-from` specs for this module; replaces top-level\n`build.cache-from` when non-empty.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cache-to": {
+          "description": "BuildKit `--cache-to` specs for published builds of this module;\nreplaces top-level `build.cache-to` when non-empty.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "context": {
           "type": [
             "string",

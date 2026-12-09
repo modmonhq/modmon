@@ -310,6 +310,8 @@ fn build(operation_id: OperationId) -> TestResult<(ImageBuildPlan, ImageBuildRes
         version_embedded: false,
         reuse_policy: BuildReusePolicy::Allowed,
         input_fingerprint: String::new(),
+        cache_from: Vec::new(),
+        cache_to: Vec::new(),
         variants: vec![ImageBuildVariantPlan {
             target: None,
             tag_suffix: String::new(),

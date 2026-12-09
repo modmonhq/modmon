@@ -161,6 +161,8 @@ target: local
 build:
   platforms: [Linux/AMD64]
   tag-strategy: auto
+  cache-from: [type=inline, type=gha, type=gha]
+  cache-to: [type=registry]
 stacks:
   app:
     files: [missing-compose.yaml]
@@ -197,6 +199,12 @@ modules:
         unknown-secret: DB_TOKEN
         unknown-shared: SHARED_IMAGE
       extra-inputs: [.env, directory-input, missing-input, missing-input]
+      cache-from:
+        - type=registry
+        - type=local,dest=/tmp/bad
+      cache-to:
+        - type=gha,mode=max
+        - type=gha,mode=max
     services:
       "!!!":
         stack: missing-stack
@@ -270,6 +278,8 @@ environments:
         .collect::<std::collections::BTreeSet<_>>();
     for expected in [
         "MM_BUILD_PLATFORM_INVALID",
+        "MM_BUILD_CACHE_INVALID",
+        "MM_BUILD_CACHE_DUPLICATE",
         "MM_NAME_INVALID",
         "MM_MODULE_PATH_MISSING",
         "MM_DEVELOPMENT_MOUNT_INVALID",

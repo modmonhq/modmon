@@ -40,6 +40,8 @@ fn graph_unit(module: String, predecessors: Vec<String>) -> ImageBuildUnitPlan {
         version_embedded: false,
         reuse_policy: BuildReusePolicy::Allowed,
         input_fingerprint: "c".repeat(64),
+        cache_from: Vec::new(),
+        cache_to: Vec::new(),
         variants: Vec::new(),
     }
 }
@@ -413,5 +415,41 @@ fn graph_inference_propagates_dockerfile_read_and_parse_failures()
         infer_first_party_bases(project.path(), &mut units),
         Err(MmError::Build { .. })
     ));
+    Ok(())
+}
+
+#[test]
+fn build_cache_inheritance_and_mode_scoping() -> Result<(), Box<dyn std::error::Error>> {
+    let project = crate::domain::config::BuildConfig {
+        cache_from: vec!["type=gha".to_owned()],
+        cache_to: vec!["type=gha,mode=max".to_owned()],
+        ..crate::domain::config::BuildConfig::default()
+    };
+    let inherited = configured_cache(&project, None);
+    assert_eq!(inherited.0, vec!["type=gha"]);
+    assert_eq!(inherited.1, vec!["type=gha,mode=max"]);
+
+    let module = ModuleBuildConfig {
+        cache_from: vec!["type=registry,ref=registry.example/api:buildcache".to_owned()],
+        ..ModuleBuildConfig::default()
+    };
+    let overridden = configured_cache(&project, Some(&module));
+    assert_eq!(
+        overridden.0,
+        vec!["type=registry,ref=registry.example/api:buildcache"]
+    );
+    assert_eq!(overridden.1, vec!["type=gha,mode=max"]);
+
+    let mut units = vec![graph_unit("api".to_owned(), Vec::new())];
+    units[0].cache_from = vec!["type=gha".to_owned()];
+    units[0].cache_to = vec!["type=gha,mode=max".to_owned()];
+    strip_unpublished_cache_to(&mut units, false);
+    assert_eq!(units[0].cache_from, vec!["type=gha"]);
+    assert!(units[0].cache_to.is_empty());
+
+    units[0].cache_to = vec!["type=gha,mode=max".to_owned()];
+    localize("demo", "local", &mut units)?;
+    assert!(units[0].cache_from.is_empty());
+    assert!(units[0].cache_to.is_empty());
     Ok(())
 }

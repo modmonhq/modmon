@@ -129,7 +129,7 @@ show the relevant settings and are not complete projects unless noted.
 | `default-environment`  | no       | Environment selected when neither `--environment` nor `MM_ENVIRONMENT` is set.                                |
 | `target`               | yes      | Default target name.                                                                                          |
 | `runtime`              | no       | `{driver?}`; driver is `podman-compose` or `docker-compose`.                                                  |
-| `build`                | no       | `{platforms, tag-strategy}`; defaults to `linux/amd64`, `linux/arm64`, and `auto`. `immutable` is also valid. |
+| `build`                | no       | `{platforms, tag-strategy, cache-from?, cache-to?}`; defaults to `linux/amd64`, `linux/arm64`, and `auto`. `immutable` is also valid. |
 | `networks`             | no       | Map of network names to `{}`, `{internal: true}`, or `{metrics: true}`. Stacks and modules attach names from this catalog. |
 | `stacks`               | yes      | Map of Compose stack definitions.                                                                             |
 | `modules`              | no       | Map of source modules and their services.                                                                     |
@@ -284,6 +284,10 @@ modules:
       credential-only-secrets: [npm_token] # optional
       depends-on: { base: MM_BASE_IMAGE }
       extra-inputs: [package-lock.json]
+      cache-from: # optional BuildKit --cache-from specs (replaces top-level build.cache-from)
+        - type=registry,ref=ghcr.io/acme/api:buildcache
+      cache-to: # optional BuildKit --cache-to specs for --publish builds (replaces top-level build.cache-to)
+        - type=registry,ref=ghcr.io/acme/api:buildcache,mode=max
     services:
       web:
         stack: app
@@ -341,6 +345,16 @@ excludes; see
 environment on this machine leaves it alone and loads the image into the local
 engine as `mm.invalid/PROJECT/MODULE:TAG` instead; see
 [build on this machine](../concepts/builds-and-deployments.md#build-on-this-machine).
+
+`cache-from` and `cache-to` accept lists of BuildKit cache specs
+(`type=<backend>[,key=value...]`) using `registry`, `gha`, `local`, `inline`
+(`cache-to` only), `s3`, or `azblob`. Set them under top-level `build:` for
+every module, or under `modules.<name>.build:` to replace the top-level list for
+that module. Never embed credentials in cache specs; Buildx reads registry
+logins and CI runner credentials from the build environment. `cache-to` applies
+only to `mm build --publish`, and local engine builds ignore both keys. Cache
+specs do not affect build fingerprints or receipt promotion; see
+[parallel builds and BuildKit layer caches](../concepts/builds-and-deployments.md#parallel-builds-and-buildkit-layer-caches).
 
 Each entry of `build.targets` is a build variant that an environment's
 `build-variant` selects (else `default-variant`, else the only target). The

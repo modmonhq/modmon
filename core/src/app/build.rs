@@ -376,7 +376,10 @@ fn plan_from_source(
             let platform = platforms.into_iter().next().unwrap_or_default();
             ImageBuildPlan::new_local(scope, source, engine, strategy, platform, units)
         }
-        None => ImageBuildPlan::new(scope, source, publish, strategy, platforms, units),
+        None => {
+            strip_unpublished_cache_to(&mut units, publish);
+            ImageBuildPlan::new(scope, source, publish, strategy, platforms, units)
+        }
     }
     .map_err(|message| MmError::Build { message })
 }
@@ -400,6 +403,8 @@ fn localize(
             variant.tags = vec![tag];
         }
         unit.image = local_image_repository(project, &unit.module).map_err(build)?;
+        unit.cache_from.clear();
+        unit.cache_to.clear();
     }
     Ok(())
 }
@@ -460,16 +465,7 @@ fn plan_module(
             .collect()
     });
     args.insert("VERSION".to_owned(), version.to_owned());
-    let secret_ids =
-        configured.map_or_else(Vec::new, |build| build.secrets.keys().cloned().collect());
-    let credential_secret_ids = configured.map_or_else(Vec::new, |build| {
-        build
-            .secrets
-            .keys()
-            .filter(|id| build.credential_only_secrets.contains(id))
-            .cloned()
-            .collect()
-    });
+    let (secret_ids, credential_secret_ids) = configured_secrets(configured);
     let extra_inputs = configured
         .map(|build| hash_extra_inputs(&document.root, &build.extra_inputs))
         .transpose()?
@@ -481,6 +477,7 @@ fn plan_module(
     let reuse_policy = configured.map_or(BuildReusePolicy::Allowed, reuse_policy_for);
     let variants = plan_variants(configured, environment_variant, base_tags)?;
 
+    let (cache_from, cache_to) = configured_cache(&document.config.build, configured);
     let dockerfile_hash = blake3::hash(dockerfile_source.as_bytes())
         .to_hex()
         .to_string();
@@ -500,8 +497,47 @@ fn plan_module(
         version_embedded,
         reuse_policy,
         input_fingerprint: "0".repeat(64),
+        cache_from,
+        cache_to,
         variants,
     }))
+}
+
+fn configured_secrets(configured: Option<&ModuleBuildConfig>) -> (Vec<String>, Vec<String>) {
+    let secret_ids =
+        configured.map_or_else(Vec::new, |build| build.secrets.keys().cloned().collect());
+    let credential_secret_ids = configured.map_or_else(Vec::new, |build| {
+        build
+            .secrets
+            .keys()
+            .filter(|id| build.credential_only_secrets.contains(id))
+            .cloned()
+            .collect()
+    });
+    (secret_ids, credential_secret_ids)
+}
+
+fn configured_cache(
+    project: &crate::domain::config::BuildConfig,
+    module: Option<&ModuleBuildConfig>,
+) -> (Vec<String>, Vec<String>) {
+    let from = module
+        .filter(|build| !build.cache_from.is_empty())
+        .map_or(&project.cache_from, |build| &build.cache_from)
+        .clone();
+    let to = module
+        .filter(|build| !build.cache_to.is_empty())
+        .map_or(&project.cache_to, |build| &build.cache_to)
+        .clone();
+    (from, to)
+}
+
+fn strip_unpublished_cache_to(units: &mut [ImageBuildUnitPlan], publish: bool) {
+    if !publish {
+        for unit in units {
+            unit.cache_to.clear();
+        }
+    }
 }
 
 fn plan_dependencies(

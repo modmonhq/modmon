@@ -185,6 +185,8 @@ fn canonical_identity_distinguishes_every_build_input() -> Result<(), String> {
         version_embedded: false,
         reuse_policy: BuildReusePolicy::RevisionGated,
         input_fingerprint: String::new(),
+        cache_from: Vec::new(),
+        cache_to: Vec::new(),
         variants: Vec::new(),
     };
     let baseline = unit_input_fingerprint(&unit, &platforms)?;
@@ -317,6 +319,8 @@ fn valid_unit(
         version_embedded: false,
         reuse_policy: BuildReusePolicy::Allowed,
         input_fingerprint: String::new(),
+        cache_from: Vec::new(),
+        cache_to: Vec::new(),
         variants: vec![ImageBuildVariantPlan {
             target: None,
             tag_suffix: String::new(),
@@ -1006,5 +1010,139 @@ fn receipts_do_not_promote_when_a_module_builds_differently() -> Result<(), Stri
     assert!(secret.promote(&production).is_err_and(|message| {
         message.contains("mounts build secrets") && message.contains("token")
     }));
+    Ok(())
+}
+
+#[test]
+fn build_cache_spec_validation_accepts_safe_backends_and_rejects_unsafe_inputs() {
+    for (spec, expected) in [
+        (
+            "type=registry,ref=ghcr.io/example/api:buildcache",
+            BuildCacheType::Registry,
+        ),
+        ("type=gha", BuildCacheType::Gha),
+        ("type=gha,scope=api", BuildCacheType::Gha),
+        ("type=local,src=/tmp/buildx-cache", BuildCacheType::Local),
+        (
+            "type=s3,region=us-east-1,bucket=ci-cache,name=api",
+            BuildCacheType::S3,
+        ),
+        (
+            "type=azblob,account_url=https://acct.blob.core.windows.net,name=api",
+            BuildCacheType::Azblob,
+        ),
+    ] {
+        assert_eq!(
+            validate_build_cache_spec(spec, BuildCacheDirection::From),
+            Ok(expected),
+            "cache-from should accept {spec}"
+        );
+        assert_eq!(build_cache_type(spec), Some(expected));
+    }
+
+    for (spec, expected) in [
+        (
+            "type=registry,ref=ghcr.io/example/api:buildcache,mode=max,compression=zstd",
+            BuildCacheType::Registry,
+        ),
+        ("type=gha,scope=api,mode=min", BuildCacheType::Gha),
+        (
+            "type=local,dest=/tmp/buildx-cache,mode=max",
+            BuildCacheType::Local,
+        ),
+        ("type=inline", BuildCacheType::Inline),
+        (
+            "type=s3,region=us-east-1,bucket=ci-cache,name=api,mode=max",
+            BuildCacheType::S3,
+        ),
+        (
+            "type=azblob,account_url=https://acct.blob.core.windows.net,name=api,mode=max",
+            BuildCacheType::Azblob,
+        ),
+    ] {
+        assert_eq!(
+            validate_build_cache_spec(spec, BuildCacheDirection::To),
+            Ok(expected),
+            "cache-to should accept {spec}"
+        );
+    }
+
+    for invalid_from in [
+        "",
+        "-type=gha",
+        "type=registry,ref=ghcr.io/example/api:cache\n--output=evil",
+        "type=registry,ref=ghcr.io/example/api:cache --push",
+        "type=registry,ref=ghcr.io/example/api;rm",
+        "type=registry",
+        "type=registry,ref=-bad",
+        "type=registry,ref=ghcr.io/example/api:cache,mode=max",
+        "type=registry,ref=ghcr.io/example/api:cache,ref=other",
+        "type=inline",
+        "type=unknown,ref=foo",
+        "ref=ghcr.io/example/api:cache",
+        "type=local,dest=/tmp/cache",
+        "type=local,src=../escape",
+        "type=gha,token=secret-value",
+        "type=s3,bucket=only-bucket",
+        "type=s3,region=us-east-1,bucket=b,secret_access_key=abc",
+        "type=azblob,name=only-name",
+    ] {
+        assert!(
+            validate_build_cache_spec(invalid_from, BuildCacheDirection::From).is_err(),
+            "cache-from should reject {invalid_from:?}"
+        );
+    }
+
+    for invalid_to in [
+        "type=registry,ref=ghcr.io/example/api:cache,mode=full",
+        "type=local,src=/tmp/cache",
+        "type=local,dest=../escape",
+        "type=local,src=/a,dest=/b",
+        "type=gha,password=nope",
+    ] {
+        assert!(
+            validate_build_cache_spec(invalid_to, BuildCacheDirection::To).is_err(),
+            "cache-to should reject {invalid_to:?}"
+        );
+    }
+}
+
+#[test]
+fn build_cache_does_not_change_fingerprint_or_block_receipt_promotion() -> Result<(), String> {
+    let project = ProjectId(uuid::Uuid::from_u128(9));
+    let receipt = crate::test_support::build_receipt(project, "ci", COMMIT)?;
+    let baseline = receipt.plan.units[0].input_fingerprint.clone();
+
+    let cached_ci = published(plan_for(&receipt, "ci", |unit| {
+        unit.cache_from = vec!["type=registry,ref=registry.example/api:buildcache".to_owned()];
+        unit.cache_to =
+            vec!["type=registry,ref=registry.example/api:buildcache,mode=max".to_owned()];
+    })?)?;
+    assert_eq!(cached_ci.plan.units[0].input_fingerprint, baseline);
+
+    let uncached_prod = plan_for(&receipt, "production", |unit| {
+        unit.cache_from.clear();
+        unit.cache_to.clear();
+    })?;
+    assert_eq!(uncached_prod.units[0].input_fingerprint, baseline);
+    cached_ci.promote(&uncached_prod)?;
+
+    // Plan validation rejects cache-to when publish is disabled and any cache on local engine.
+    let mut non_publish = valid_plan()?;
+    non_publish.publish = false;
+    non_publish.units[0].cache_to = vec!["type=inline".to_owned()];
+    assert!(
+        non_publish
+            .validate_without_hash()
+            .is_err_and(|message| message.contains("cannot export BuildKit cache"))
+    );
+
+    let mut local_unit = non_publish.units[0].clone();
+    local_unit.cache_from = vec!["type=gha".to_owned()];
+    local_unit.cache_to.clear();
+    assert!(
+        cache::validate_unit_cache(&local_unit, false, true)
+            .is_err_and(|message| message.contains("local engine build"))
+    );
     Ok(())
 }

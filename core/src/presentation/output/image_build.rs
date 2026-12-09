@@ -135,6 +135,30 @@ pub(crate) fn write_image_build_plan(
             writeln!(writer, "    build secrets: {}", unit.secret_ids.len())
                 .map_err(output_error)?;
         }
+        write_unit_cache(&mut writer, unit)?;
+    }
+    Ok(())
+}
+
+fn write_unit_cache(
+    writer: &mut impl Write,
+    unit: &crate::domain::build::ImageBuildUnitPlan,
+) -> Result<(), MmError> {
+    if !unit.cache_from.is_empty() {
+        writeln!(
+            writer,
+            "    cache-from: {}",
+            terminal_safe(&unit.cache_from.join(", "))
+        )
+        .map_err(output_error)?;
+    }
+    if !unit.cache_to.is_empty() {
+        writeln!(
+            writer,
+            "    cache-to: {}",
+            terminal_safe(&unit.cache_to.join(", "))
+        )
+        .map_err(output_error)?;
     }
     Ok(())
 }

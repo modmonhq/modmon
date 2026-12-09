@@ -59,6 +59,8 @@ pub(crate) fn build_receipt(
         version_embedded: false,
         reuse_policy: BuildReusePolicy::Allowed,
         input_fingerprint: String::new(),
+        cache_from: Vec::new(),
+        cache_to: Vec::new(),
         variants: vec![ImageBuildVariantPlan {
             target: None,
             tag_suffix: String::new(),

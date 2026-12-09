@@ -215,6 +215,8 @@ fn unit(module: &str, image: &str) -> ImageBuildUnitPlan {
         version_embedded: false,
         reuse_policy: BuildReusePolicy::Allowed,
         input_fingerprint: "c".repeat(64),
+        cache_from: Vec::new(),
+        cache_to: Vec::new(),
         variants: vec![variant(None)],
     }
 }
@@ -546,6 +548,425 @@ async fn secret_gated_reuse_and_resolution_fail_closed_at_each_review_boundary()
             .resolve_unit_secrets(&reviewed, &config, "local")
             .await
             .is_err()
+    );
+    Ok(())
+}
+
+struct ParallelTestBuilder {
+    barrier_modules: Vec<String>,
+    barrier: Arc<tokio::sync::Barrier>,
+    yield_module: Option<String>,
+    active: std::sync::atomic::AtomicUsize,
+    max_active: std::sync::atomic::AtomicUsize,
+    build_calls: std::sync::atomic::AtomicUsize,
+    retag_calls: std::sync::atomic::AtomicUsize,
+    events: std::sync::Mutex<Vec<String>>,
+}
+
+impl ParallelTestBuilder {
+    fn new(barrier_modules: &[&str], yield_module: Option<&str>) -> Self {
+        let barrier_count = barrier_modules.len().max(1);
+        Self {
+            barrier_modules: barrier_modules
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
+            barrier: Arc::new(tokio::sync::Barrier::new(barrier_count)),
+            yield_module: yield_module.map(str::to_owned),
+            active: std::sync::atomic::AtomicUsize::new(0),
+            max_active: std::sync::atomic::AtomicUsize::new(0),
+            build_calls: std::sync::atomic::AtomicUsize::new(0),
+            retag_calls: std::sync::atomic::AtomicUsize::new(0),
+            events: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn record_event(&self, event: String) -> Result<(), MmError> {
+        self.events
+            .lock()
+            .map_err(|_| MmError::State {
+                message: "test event lock poisoned".to_owned(),
+            })?
+            .push(event);
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl ImageBuilder for ParallelTestBuilder {
+    async fn build_variant(&self, request: BuildVariantRequest<'_>) -> Result<BuiltImage, MmError> {
+        let module = request.unit.module.clone();
+        self.build_calls.fetch_add(1, Ordering::SeqCst);
+        let current = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_active.fetch_max(current, Ordering::SeqCst);
+        self.record_event(format!("start:{module}"))?;
+
+        if self.barrier_modules.contains(&module) {
+            tokio::time::timeout(std::time::Duration::from_secs(5), self.barrier.wait())
+                .await
+                .map_err(|_| MmError::Build {
+                    message: format!("timed out waiting for concurrent peer of '{module}'"),
+                })?;
+        }
+        if self.yield_module.as_deref() == Some(module.as_str()) {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+
+        self.record_event(format!("end:{module}"))?;
+        self.active.fetch_sub(1, Ordering::SeqCst);
+
+        let digest_hex = blake3::hash(module.as_bytes()).to_hex().to_string();
+        let archive = (!request.publish).then(|| PathBuf::from(format!("/tmp/{module}.oci.tar")));
+        Ok(BuiltImage {
+            module,
+            target: request.variant.target.clone(),
+            repository: request.unit.image.clone(),
+            tags: request
+                .variant
+                .tags
+                .iter()
+                .map(|tag| format!("{}:{tag}", request.unit.image))
+                .collect(),
+            digest: format!("sha256:{digest_hex}"),
+            execution_fingerprint: String::new(),
+            secret_revisions: BTreeMap::new(),
+            archive,
+            reused: false,
+        })
+    }
+
+    async fn retag_variant(
+        &self,
+        _source_repository: &str,
+        digest: &str,
+        _destination_repository: &str,
+        _tags: &[String],
+    ) -> Result<String, MmError> {
+        self.retag_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(digest.to_owned())
+    }
+}
+
+fn valid_parallel_unit(
+    module: &str,
+    context_seed: char,
+    dependencies: Vec<(&str, &str)>,
+    upstream_fingerprints: &BTreeMap<String, String>,
+    source: &BuildSource,
+    platforms: &[String],
+) -> Result<ImageBuildUnitPlan, String> {
+    let version = crate::domain::build::build_version(source)?;
+    let tags = crate::domain::build::automatic_tags(source, BuildTagStrategy::Auto)?;
+    let mut edges = Vec::new();
+    let mut upstream_node_ids = Vec::new();
+    for (index, (producer, producer_image)) in dependencies.into_iter().enumerate() {
+        let upstream_id = upstream_fingerprints
+            .get(producer)
+            .cloned()
+            .ok_or_else(|| format!("missing upstream fingerprint for '{producer}'"))?;
+        upstream_node_ids.push(upstream_id);
+        edges.push(FirstPartyBuildEdge {
+            producer_module: producer.to_owned(),
+            dependent_module: module.to_owned(),
+            stage: None,
+            reference: BuildDependencyReference::Dockerfile {
+                original_reference: format!("{producer_image}:latest"),
+                instruction_index: u32::try_from(index).unwrap_or(u32::MAX),
+                source_line: u32::try_from(index + 1).unwrap_or(u32::MAX),
+            },
+        });
+    }
+    let mut built = ImageBuildUnitPlan {
+        module: module.to_owned(),
+        image: format!("registry.example/{module}"),
+        context: PathBuf::from(module),
+        dockerfile: PathBuf::from(format!("{module}/Dockerfile")),
+        context_hash: context_seed.to_string().repeat(64),
+        dockerfile_hash: "b".repeat(64),
+        args: BTreeMap::from([("VERSION".to_owned(), version)]),
+        secret_ids: Vec::new(),
+        credential_secret_ids: Vec::new(),
+        dependencies: edges,
+        upstream_node_ids,
+        extra_inputs: Vec::new(),
+        version_embedded: false,
+        reuse_policy: BuildReusePolicy::Allowed,
+        input_fingerprint: String::new(),
+        cache_from: Vec::new(),
+        cache_to: Vec::new(),
+        variants: vec![ImageBuildVariantPlan {
+            target: None,
+            tag_suffix: String::new(),
+            tags,
+            stage: None,
+            args: BTreeMap::new(),
+        }],
+    };
+    built.input_fingerprint = crate::domain::build::unit_input_fingerprint(&built, platforms)?;
+    Ok(built)
+}
+
+fn parallel_test_service(
+    builder: Arc<dyn ImageBuilder>,
+) -> Result<(BuildService, Arc<SqliteStateStore>, tempfile::TempDir), Box<dyn std::error::Error>> {
+    let state_directory = crate::test_support::tempdir()?;
+    let state = Arc::new(SqliteStateStore::open(
+        &state_directory.path().join("state.db"),
+    )?);
+    let secrets = Arc::new(ControlledSecrets::default());
+    let ports = BuildExecutionPorts {
+        documents: crate::test_project_documents(),
+        state: state.clone(),
+        builder,
+        secret_inspector: secrets.clone(),
+        secret_resolver: secrets,
+        locks: Arc::new(NoLock),
+        clock: Arc::new(FixedClock { unix_ms: 1 }),
+    };
+    let service = BuildService::new(
+        BuildManager::new(crate::test_project_documents(), Arc::new(NoSource)),
+        ports,
+    );
+    Ok((service, state, state_directory))
+}
+
+fn start_test_operation(
+    state: &SqliteStateStore,
+    root: &Path,
+    plan: &ImageBuildPlan,
+) -> Result<OperationId, MmError> {
+    use crate::app::ports::StateStore as _;
+
+    let workspace = state.register_workspace(
+        &crate::domain::workspace::WorkspaceRegistration {
+            project_id: plan.project_id,
+            root: root.to_path_buf(),
+            config_path: root.join(".config/mm.yaml"),
+        },
+        1,
+    )?;
+    let operation_id = OperationId::new();
+    state.begin_operation(&crate::domain::operation::NewOperation {
+        id: operation_id,
+        workspace_id: workspace.id,
+        kind: crate::domain::operation::OperationKind::Build,
+        environment: plan.environment.clone(),
+        requested_at_unix_ms: 1,
+        plan_hash: Some(plan.plan_hash.clone()),
+    })?;
+    Ok(operation_id)
+}
+
+fn parallel_source() -> BuildSource {
+    BuildSource {
+        commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+        branch: Some("main".to_owned()),
+        tags_at_head: Vec::new(),
+        repository_tags: Vec::new(),
+        tags_complete: true,
+        default_branch: true,
+        dirty: false,
+    }
+}
+
+#[tokio::test]
+async fn independent_units_build_concurrently_and_preserve_plan_order()
+-> Result<(), Box<dyn std::error::Error>> {
+    let source = parallel_source();
+    let platforms = vec!["linux/amd64".to_owned()];
+    let mut fingerprints = BTreeMap::new();
+    let unit_a = valid_parallel_unit("a", '1', Vec::new(), &fingerprints, &source, &platforms)?;
+    fingerprints.insert("a".to_owned(), unit_a.input_fingerprint.clone());
+    let unit_b = valid_parallel_unit(
+        "b",
+        '2',
+        vec![("a", "registry.example/a")],
+        &fingerprints,
+        &source,
+        &platforms,
+    )?;
+    let unit_c = valid_parallel_unit("c", '3', Vec::new(), &fingerprints, &source, &platforms)?;
+    let reviewed = ImageBuildPlan::new(
+        crate::domain::build::ImageBuildScope {
+            project_id: ProjectId(uuid::Uuid::nil()),
+            config_hash: "e".repeat(64),
+            environment: "production".to_owned(),
+        },
+        source,
+        true,
+        BuildTagStrategy::Auto,
+        platforms,
+        vec![unit_a, unit_b, unit_c],
+    )?;
+    assert_eq!(
+        super::waves::build_waves(&reviewed.units)?,
+        vec![vec![0, 2], vec![1]]
+    );
+
+    let builder = Arc::new(ParallelTestBuilder::new(&["a", "c"], Some("a")));
+    let (service, state, directory) = parallel_test_service(builder.clone())?;
+    let mut config = secret_config()?;
+    config.modules.clear();
+    let operation_id = start_test_operation(&state, directory.path(), &reviewed)?;
+
+    let executed = service
+        .execute(operation_id, directory.path(), &config, &reviewed)
+        .await?;
+    executed.operation_guard.preserve();
+
+    assert!(builder.max_active.load(Ordering::SeqCst) >= 2);
+    let modules = executed
+        .result
+        .images
+        .iter()
+        .map(|built| built.module.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(modules, vec!["a", "b", "c"]);
+
+    let events = builder.events.lock().map_err(|_| "event lock poisoned")?;
+    let end_a = events
+        .iter()
+        .position(|event| event == "end:a")
+        .ok_or("missing end:a")?;
+    let start_b = events
+        .iter()
+        .position(|event| event == "start:b")
+        .ok_or("missing start:b")?;
+    assert!(end_a < start_b, "dependent b must wait for upstream a");
+    Ok(())
+}
+
+#[tokio::test]
+async fn diamond_dependencies_wait_for_upstream_producers_and_run_middle_wave_concurrently()
+-> Result<(), Box<dyn std::error::Error>> {
+    let source = parallel_source();
+    let platforms = vec!["linux/amd64".to_owned()];
+    let mut fingerprints = BTreeMap::new();
+    let base = valid_parallel_unit("base", '1', Vec::new(), &fingerprints, &source, &platforms)?;
+    fingerprints.insert("base".to_owned(), base.input_fingerprint.clone());
+    let api = valid_parallel_unit(
+        "api",
+        '2',
+        vec![("base", "registry.example/base")],
+        &fingerprints,
+        &source,
+        &platforms,
+    )?;
+    fingerprints.insert("api".to_owned(), api.input_fingerprint.clone());
+    let worker = valid_parallel_unit(
+        "worker",
+        '3',
+        vec![("base", "registry.example/base")],
+        &fingerprints,
+        &source,
+        &platforms,
+    )?;
+    fingerprints.insert("worker".to_owned(), worker.input_fingerprint.clone());
+    let edge_unit = valid_parallel_unit(
+        "edge",
+        '4',
+        vec![
+            ("api", "registry.example/api"),
+            ("worker", "registry.example/worker"),
+        ],
+        &fingerprints,
+        &source,
+        &platforms,
+    )?;
+    let reviewed = ImageBuildPlan::new(
+        crate::domain::build::ImageBuildScope {
+            project_id: ProjectId(uuid::Uuid::nil()),
+            config_hash: "e".repeat(64),
+            environment: "production".to_owned(),
+        },
+        source,
+        true,
+        BuildTagStrategy::Auto,
+        platforms,
+        vec![base, api, worker, edge_unit],
+    )?;
+    assert_eq!(
+        super::waves::build_waves(&reviewed.units)?,
+        vec![vec![0], vec![1, 2], vec![3]]
+    );
+
+    let builder = Arc::new(ParallelTestBuilder::new(&["api", "worker"], None));
+    let (service, state, directory) = parallel_test_service(builder.clone())?;
+    let mut config = secret_config()?;
+    config.modules.clear();
+    let operation_id = start_test_operation(&state, directory.path(), &reviewed)?;
+
+    let executed = service
+        .execute(operation_id, directory.path(), &config, &reviewed)
+        .await?;
+    executed.operation_guard.preserve();
+
+    assert!(builder.max_active.load(Ordering::SeqCst) >= 2);
+    let modules = executed
+        .result
+        .images
+        .iter()
+        .map(|built| built.module.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(modules, vec!["base", "api", "worker", "edge"]);
+
+    let events = builder.events.lock().map_err(|_| "event lock poisoned")?;
+    let pos = |name: &str| {
+        events
+            .iter()
+            .position(|event| event == name)
+            .ok_or_else(|| format!("missing event {name}"))
+    };
+    assert!(pos("end:base")? < pos("start:api")?);
+    assert!(pos("end:base")? < pos("start:worker")?);
+    assert!(pos("end:api")? < pos("start:edge")?);
+    assert!(pos("end:worker")? < pos("start:edge")?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn same_wave_identical_fingerprints_deduplicate_without_racing()
+-> Result<(), Box<dyn std::error::Error>> {
+    let source = parallel_source();
+    let platforms = vec!["linux/amd64".to_owned()];
+    let fingerprints = BTreeMap::new();
+    let alpha = valid_parallel_unit("alpha", 'a', Vec::new(), &fingerprints, &source, &platforms)?;
+    let beta = valid_parallel_unit("beta", 'a', Vec::new(), &fingerprints, &source, &platforms)?;
+    assert_eq!(alpha.input_fingerprint, beta.input_fingerprint);
+    let reviewed = ImageBuildPlan::new(
+        crate::domain::build::ImageBuildScope {
+            project_id: ProjectId(uuid::Uuid::nil()),
+            config_hash: "e".repeat(64),
+            environment: "production".to_owned(),
+        },
+        source,
+        true,
+        BuildTagStrategy::Auto,
+        platforms,
+        vec![alpha, beta],
+    )?;
+
+    let builder = Arc::new(ParallelTestBuilder::new(&[], None));
+    let (service, state, directory) = parallel_test_service(builder.clone())?;
+    let mut config = secret_config()?;
+    config.modules.clear();
+    let operation_id = start_test_operation(&state, directory.path(), &reviewed)?;
+
+    let executed = service
+        .execute(operation_id, directory.path(), &config, &reviewed)
+        .await?;
+    executed.operation_guard.preserve();
+
+    assert_eq!(builder.build_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(builder.retag_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(executed.result.images.len(), 2);
+    assert_eq!(executed.result.images[0].module, "alpha");
+    assert_eq!(executed.result.images[1].module, "beta");
+    assert!(!executed.result.images[0].reused);
+    assert!(executed.result.images[1].reused);
+    assert_eq!(
+        executed.result.images[0].digest,
+        executed.result.images[1].digest
     );
     Ok(())
 }

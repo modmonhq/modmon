@@ -282,6 +282,20 @@
     "BuildConfig": {
       "type": "object",
       "properties": {
+        "cache-from": {
+          "description": "BuildKit `--cache-from` specs inherited by modules that do not set\ntheir own `build.cache-from`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cache-to": {
+          "description": "BuildKit `--cache-to` specs inherited by published module builds that\ndo not set their own `build.cache-to`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "platforms": {
           "type": "array",
           "default": [
@@ -1332,6 +1346,20 @@
             "$ref": "#/$defs/EnvScalar"
           },
           "default": {}
+        },
+        "cache-from": {
+          "description": "BuildKit `--cache-from` specs for this module; replaces top-level\n`build.cache-from` when non-empty.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cache-to": {
+          "description": "BuildKit `--cache-to` specs for published builds of this module;\nreplaces top-level `build.cache-to` when non-empty.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "context": {
           "type": [
