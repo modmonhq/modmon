@@ -1,23 +1,42 @@
-// Whether a stack already runs what its files would start
-// (`domain::rollout::unchanged`).
+//! Whether a Compose project already runs what its files would start
+//! (`domain::rollout::unchanged`).
 
-impl DockerComposeRuntime {
-    async fn stack_runs_its_files(
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use crate::adapters::runtime::project_services::{ContainerEngine, stack_containers};
+use crate::app::ports::{CommandOutput, CommandSpec, ProcessRunner};
+use crate::domain::error::MmError;
+use crate::domain::rollout::{WantedService, service_images, stack_unchanged};
+use crate::domain::runtime::RuntimeTarget;
+
+/// One engine's way to check whether a Compose project already runs what
+/// its files would start.
+pub(crate) struct StackUnchanged<'a> {
+    pub process: &'a dyn ProcessRunner,
+    pub engine: &'a dyn ContainerEngine,
+    pub program: &'a str,
+    pub base: &'a (dyn Fn(Vec<String>) -> CommandSpec + Send + Sync),
+}
+
+impl StackUnchanged<'_> {
+    /// Whether `target`'s project already runs what `compose` (the
+    /// `compose --file ...` arguments) would start, with `counts[service]`
+    /// containers of each service it names and one of every other;
+    /// `leaving` are the ids of containers that are draining.
+    pub(crate) async fn check(
         &self,
         target: &RuntimeTarget,
+        mut compose: Vec<String>,
+        hashes: BTreeMap<String, String>,
         counts: &BTreeMap<String, u32>,
         leaving: &[String],
     ) -> Result<bool, MmError> {
-        use crate::domain::rollout::{WantedService, service_images, stack_unchanged};
-
-        require_local_target(target)?;
-        let hashes = self.config_hashes(target).await?;
-        let mut args = self.compose_args(target)?;
-        args.push("config".to_owned());
+        compose.push("config".to_owned());
         let output = self
             .process
             .run(
-                self.command_spec(args)
+                (self.base)(compose)
                     .interpolation_environment(&target.interpolation_environment)
                     .current_dir(&target.root)
                     .timeout(Duration::from_secs(45))
@@ -25,12 +44,12 @@ impl DockerComposeRuntime {
             )
             .await?;
         let output = self.ensure_success(output)?;
-        let images =
-            service_images(&output.stdout).map_err(|message| MmError::RuntimeResponse { message })?;
+        let images = service_images(&output.stdout)
+            .map_err(|message| MmError::RuntimeResponse { message })?;
         let tags = hashes
             .keys()
             .filter_map(|service| images.get(service).and_then(|(image, _)| image.clone()))
-            .collect::<std::collections::BTreeSet<_>>()
+            .collect::<BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
         let Some(ids) = self.image_ids(&tags).await? else {
@@ -49,17 +68,15 @@ impl DockerComposeRuntime {
                 }
             })
             .collect::<Vec<_>>();
-        let running = crate::adapters::runtime::project_services::stack_containers(
-            self,
-            &target.project_name,
-            leaving,
-        )
-        .await?;
+        let running = stack_containers(self.engine, &target.project_name, leaving).await?;
         Ok(stack_unchanged(&wanted, &running))
     }
 
     /// The engine's id of each image of `tags`; `None` when it lacks one.
-    async fn image_ids(&self, tags: &[String]) -> Result<Option<BTreeMap<String, String>>, MmError> {
+    async fn image_ids(
+        &self,
+        tags: &[String],
+    ) -> Result<Option<BTreeMap<String, String>>, MmError> {
         if tags.is_empty() {
             return Ok(Some(BTreeMap::new()));
         }
@@ -70,7 +87,10 @@ impl DockerComposeRuntime {
             "{{.Id}}".to_owned(),
         ];
         args.extend(tags.iter().cloned());
-        let output = self.command(args).await?;
+        let output = self
+            .process
+            .run((self.base)(args).timeout(Duration::from_secs(30)))
+            .await?;
         if !output.success() {
             return Ok(None);
         }
@@ -85,5 +105,16 @@ impl DockerComposeRuntime {
             return Ok(None);
         }
         Ok(Some(tags.iter().cloned().zip(ids).collect()))
+    }
+
+    fn ensure_success(&self, output: CommandOutput) -> Result<CommandOutput, MmError> {
+        if output.success() {
+            return Ok(output);
+        }
+        Err(MmError::ProcessFailed {
+            program: self.program.to_owned(),
+            code: output.code,
+            stderr: output.stderr.trim().to_owned(),
+        })
     }
 }

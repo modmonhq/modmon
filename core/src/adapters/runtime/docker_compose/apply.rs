@@ -422,7 +422,17 @@ impl LocalDeploymentRuntime for DockerComposeRuntime {
         counts: &BTreeMap<String, u32>,
         leaving: &[String],
     ) -> Result<bool, MmError> {
-        self.stack_runs_its_files(target, counts, leaving).await
+        require_local_target(target)?;
+        let hashes = self.config_hashes(target).await?;
+        let base = |args: Vec<String>| self.command_spec(args);
+        crate::adapters::runtime::unchanged::StackUnchanged {
+            process: self.process.as_ref(),
+            engine: self,
+            program: "docker",
+            base: &base,
+        }
+        .check(target, self.compose_args(target)?, hashes, counts, leaving)
+        .await
     }
 
     async fn replaced_containers(
