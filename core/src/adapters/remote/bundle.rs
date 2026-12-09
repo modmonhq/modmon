@@ -26,6 +26,8 @@ use crate::domain::workspace::ProjectId;
 /// A partly received bundle older than this belongs to no upload that
 /// still runs: a delivery's own deadline is shorter.
 const ABANDONED_AFTER: Duration = Duration::from_secs(2 * 60 * 60);
+/// The two-byte header that begins every gzip stream (RFC 1952).
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 
 /// What a host keeps about the bundle a commit's checkout was made from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,7 +345,7 @@ impl BundleReceiver {
         };
         let file = std::fs::File::open(&self.path)
             .map_err(|source| io("reading the bundle file", &self.path, source))?;
-        let files = unpack(file, staging).map_err(refused)?;
+        let files = unpack_file(file, staging, self.repositories.bundle_limit).map_err(refused)?;
         let tree = git_tree::tree_id(&files).map_err(refused)?;
         if git_tree::hex(&tree) != self.tree {
             return Err(refused(format!(
@@ -376,67 +378,186 @@ fn stated_tree(commit: &str, commit_object: &str) -> Result<String, MmError> {
     }
 }
 
+/// Unpacks a received bundle file, transparently decompressing gzip streams
+/// while enforcing `limit` on the uncompressed archive size.
+fn unpack_file(
+    file: std::fs::File,
+    destination: &Path,
+    limit: u64,
+) -> Result<Vec<(String, FileMode, ObjectId)>, String> {
+    use std::io::Read;
+
+    let mut reader = std::io::BufReader::new(file);
+    let mut magic = [0_u8; 2];
+    let mut read = 0;
+    while read < magic.len() {
+        match reader.read(&mut magic[read..]) {
+            Ok(0) => break,
+            Ok(count) => read += count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(format!("it could not be read ({error})")),
+        }
+    }
+    let is_gzip = read == GZIP_MAGIC.len() && magic == GZIP_MAGIC;
+    let stream = std::io::Cursor::new(magic).take(read as u64).chain(reader);
+    if is_gzip {
+        let decoder = flate2::read::GzDecoder::new(stream);
+        unpack(decoder, destination, limit, true)
+    } else {
+        unpack(stream, destination, limit, false)
+    }
+}
+
 /// Unpacks a bundle: regular files and symbolic links only, each inside
 /// `destination`, with ownership and set-id bits never applied. Returns
 /// every file with its mode and the blob its content on disk is.
-fn unpack(
-    reader: impl std::io::Read,
+fn unpack<R: std::io::Read>(
+    reader: R,
     destination: &Path,
+    limit: u64,
+    verify_eof: bool,
 ) -> Result<Vec<(String, FileMode, ObjectId)>, String> {
-    let mut archive = tar::Archive::new(reader);
+    let exceeded = std::rc::Rc::new(std::cell::Cell::new(false));
+    let limit_error = || format!("unpacked size exceeds the {} limit", human_size(limit));
+    let mut archive = tar::Archive::new(Limited::new(reader, limit, std::rc::Rc::clone(&exceeded)));
     archive.set_preserve_permissions(false);
     archive.set_preserve_ownerships(false);
     archive.set_unpack_xattrs(false);
     archive.set_overwrite(false);
     let mut files = Vec::new();
-    let entries = archive
-        .entries()
-        .map_err(|error| format!("it is not a tar archive ({error})"))?;
-    for entry in entries {
-        let mut entry = entry.map_err(|error| format!("it is not a tar archive ({error})"))?;
-        let path = entry
-            .path()
-            .map_err(|error| format!("an entry has no path ({error})"))?
-            .to_str()
-            .map(str::to_owned)
-            .ok_or_else(|| "a file name is not UTF-8".to_owned())?;
-        if let Some(reason) = withheld(&path) {
-            return Err(format!("it carries '{path}', {reason}"));
-        }
-        if files.len() as u64 >= MAX_BUNDLE_FILES {
-            return Err(format!("it holds more than {MAX_BUNDLE_FILES} files"));
-        }
-        let kind = entry.header().entry_type();
-        let mode = if kind.is_file() {
-            let executable = entry.header().mode().is_ok_and(|mode| mode & 0o111 != 0);
-            if executable {
-                FileMode::Executable
+    let mut total_size = 0_u64;
+    {
+        let entries = archive.entries().map_err(|error| {
+            if exceeded.get() {
+                limit_error()
             } else {
-                FileMode::Regular
+                format!("it is not a tar archive ({error})")
             }
-        } else if kind.is_symlink() {
-            FileMode::Symlink
-        } else {
-            return Err(format!("'{path}' is neither a file nor a symbolic link"));
-        };
-        let unpacked = entry
-            .unpack_in(destination)
-            .map_err(|error| format!("'{path}' could not be unpacked ({error})"))?;
-        if !unpacked {
-            return Err(format!("'{path}' is not a path inside the project"));
+        })?;
+        for entry in entries {
+            let mut entry = entry.map_err(|error| {
+                if exceeded.get() {
+                    limit_error()
+                } else {
+                    format!("it is not a tar archive ({error})")
+                }
+            })?;
+            let path = entry
+                .path()
+                .map_err(|error| format!("an entry has no path ({error})"))?
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| "a file name is not UTF-8".to_owned())?;
+            if let Some(reason) = withheld(&path) {
+                return Err(format!("it carries '{path}', {reason}"));
+            }
+            if files.len() as u64 >= MAX_BUNDLE_FILES {
+                return Err(format!("it holds more than {MAX_BUNDLE_FILES} files"));
+            }
+            let entry_size = entry
+                .header()
+                .size()
+                .map_err(|error| format!("'{path}' has no valid size ({error})"))?;
+            total_size = total_size.saturating_add(entry_size);
+            if total_size > limit {
+                return Err(limit_error());
+            }
+            let kind = entry.header().entry_type();
+            let mode = if kind.is_file() {
+                let executable = entry.header().mode().is_ok_and(|mode| mode & 0o111 != 0);
+                if executable {
+                    FileMode::Executable
+                } else {
+                    FileMode::Regular
+                }
+            } else if kind.is_symlink() {
+                FileMode::Symlink
+            } else {
+                return Err(format!("'{path}' is neither a file nor a symbolic link"));
+            };
+            let unpacked = entry.unpack_in(destination).map_err(|error| {
+                if exceeded.get() {
+                    limit_error()
+                } else {
+                    format!("'{path}' could not be unpacked ({error})")
+                }
+            })?;
+            if !unpacked {
+                return Err(format!("'{path}' is not a path inside the project"));
+            }
+            let written = destination.join(&path);
+            let id = if mode == FileMode::Symlink {
+                let link = std::fs::read_link(&written)
+                    .map_err(|error| format!("'{path}' could not be read back ({error})"))?;
+                git_tree::blob_id(link.as_os_str().as_encoded_bytes())
+            } else {
+                git_tree::file_blob_id(&written)
+                    .map_err(|error| format!("'{path}' could not be read back ({error})"))?
+            };
+            files.push((path, mode, id));
         }
-        let written = destination.join(&path);
-        let id = if mode == FileMode::Symlink {
-            let link = std::fs::read_link(&written)
-                .map_err(|error| format!("'{path}' could not be read back ({error})"))?;
-            git_tree::blob_id(link.as_os_str().as_encoded_bytes())
-        } else {
-            git_tree::file_blob_id(&written)
-                .map_err(|error| format!("'{path}' could not be read back ({error})"))?
-        };
-        files.push((path, mode, id));
+    }
+    if verify_eof {
+        // Drain to EOF so the gzip trailer is verified and trailing compressed
+        // padding cannot hide past the tar end-of-archive marker.
+        let mut remaining = archive.into_inner();
+        std::io::copy(&mut remaining, &mut std::io::sink()).map_err(|error| {
+            if exceeded.get() {
+                limit_error()
+            } else {
+                format!("the compressed bundle could not be finished ({error})")
+            }
+        })?;
     }
     Ok(files)
+}
+
+/// A reader that stops after `limit` bytes, so a compressed bundle cannot
+/// expand past the host's bundle limit.
+struct Limited<R> {
+    inner: R,
+    read: u64,
+    limit: u64,
+    exceeded: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl<R> Limited<R> {
+    const fn new(inner: R, limit: u64, exceeded: std::rc::Rc<std::cell::Cell<bool>>) -> Self {
+        Self {
+            inner,
+            read: 0,
+            limit,
+            exceeded,
+        }
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for Limited<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        let remaining = self.limit.saturating_sub(self.read);
+        if remaining == 0 {
+            let mut probe = [0_u8; 1];
+            return match self.inner.read(&mut probe)? {
+                0 => Ok(0),
+                _ => {
+                    self.exceeded.set(true);
+                    Err(std::io::Error::other(format!(
+                        "unpacked size exceeds the {} limit",
+                        human_size(self.limit)
+                    )))
+                }
+            };
+        }
+        let max = usize::try_from(remaining)
+            .unwrap_or(usize::MAX)
+            .min(buffer.len());
+        let count = self.inner.read(&mut buffer[..max])?;
+        self.read = self.read.saturating_add(count as u64);
+        Ok(count)
+    }
 }
 
 /// Makes `staging` the checkout of `commit`, as a fetch does: without the

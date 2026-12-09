@@ -6,7 +6,8 @@
 //! route to the git server, no origin, and no deploy key.
 //!
 //! A bundle is a tar archive of exactly the files git tracks at one commit,
-//! as the commit stores them. The host checks three things before it keeps
+//! as the commit stores them, optionally gzip-compressed when every host
+//! advertises gzip support. The host checks three things before it keeps
 //! one: the bytes hash to what the client stated, the commit object hashes
 //! to the commit's name, and the files hash to the tree that commit object
 //! names. So a bundle can only ever be the commit it claims to be.
@@ -29,6 +30,30 @@ pub const MAX_COMMIT_OBJECT_BYTES: usize = 256 * 1024;
 pub const BUNDLE_CHUNK_BYTES: usize = 256 * 1024;
 /// The most branches a client states for one commit.
 const MAX_STATED_BRANCHES: usize = 1_000;
+/// The encoding name of a gzip-compressed push bundle, as advertised in
+/// [`crate::domain::remote::NodeFacts::bundle_encodings`].
+pub const GZIP_BUNDLE_ENCODING: &str = "gzip";
+/// The compressed push bundle encodings this release unpacks.
+pub const SUPPORTED_BUNDLE_ENCODINGS: [&str; 1] = [GZIP_BUNDLE_ENCODING];
+
+/// How a push bundle is encoded on the wire.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BundleEncoding {
+    /// An uncompressed tar archive, understood by every `mmd`.
+    #[default]
+    Plain,
+    /// A gzip-compressed tar archive, sent when every selected host advertises
+    /// [`GZIP_BUNDLE_ENCODING`].
+    Gzip,
+}
+
+/// Whether a host that advertises `encodings` unpacks gzip-compressed bundles.
+#[must_use]
+pub fn supports_gzip_bundles(encodings: &[String]) -> bool {
+    encodings
+        .iter()
+        .any(|encoding| encoding == GZIP_BUNDLE_ENCODING)
+}
 
 /// How a target's hosts get a commit's files.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

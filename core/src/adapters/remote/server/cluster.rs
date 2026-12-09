@@ -527,6 +527,9 @@ impl RemoteDaemon {
             }),
             secret_store: self.use_cases.secret_store(scope).await,
             rollout_steps: crate::domain::rollout::NEWER_ROLLOUT_STEPS.map(str::to_owned).to_vec(),
+            bundle_encodings: crate::domain::delivery::SUPPORTED_BUNDLE_ENCODINGS
+                .map(str::to_owned)
+                .to_vec(),
         };
         send_result(writer, context, RemoteResult::Node(Box::new(facts))).await
     }

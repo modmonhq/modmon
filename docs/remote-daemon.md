@@ -1220,8 +1220,10 @@ change a checkout do not apply: no end-of-line conversion, no `export-ignore`,
 no smudge filter. Git submodules and Git LFS are refused, as with `fetch`.
 
 A bundle may hold up to 512 MiB of files and 100,000 files. A larger commit
-is refused on your machine with its three largest files. The bundle is not
-compressed; the upload is about a third larger than the files.
+is refused on your machine with its three largest files. When every selected
+host advertises gzip support in its node facts, mm gzip-compresses the tar
+archive before hashing and sending it; when any selected host runs an older
+`mmd` that does not, mm falls back to an uncompressed tar archive.
 
 ### What the host checks
 

@@ -18,8 +18,8 @@ use base64::Engine;
 use super::git_tree;
 use crate::app::ports::{CommitBundles, PreparedBundle};
 use crate::domain::delivery::{
-    BundleOffer, MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, MAX_COMMIT_OBJECT_BYTES, OfferedBundle,
-    human_size, withheld, withheld_help,
+    BundleEncoding, BundleOffer, MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, MAX_COMMIT_OBJECT_BYTES,
+    OfferedBundle, human_size, withheld, withheld_help,
 };
 use crate::domain::error::MmError;
 
@@ -39,8 +39,19 @@ impl GitCommitBundles {
         Self { root }
     }
 
-    /// Builds the bundle of `commit` into a private temporary file.
+    /// Builds an uncompressed tar bundle of `commit` into a private temporary
+    /// file.
     pub fn build(&self, commit: &str) -> Result<PreparedBundle, MmError> {
+        self.build_encoded(commit, BundleEncoding::Plain)
+    }
+
+    /// Builds the bundle of `commit` into a private temporary file, using
+    /// `encoding`.
+    pub fn build_encoded(
+        &self,
+        commit: &str,
+        encoding: BundleEncoding,
+    ) -> Result<PreparedBundle, MmError> {
         if !crate::domain::remote::is_commit_sha(commit) {
             return Err(MmError::Environment {
                 message: format!("'{commit}' is not a full 40-character commit SHA"),
@@ -62,15 +73,19 @@ impl GitCommitBundles {
             });
         };
         let entries = self.tracked(commit)?;
+        let suffix = match encoding {
+            BundleEncoding::Plain => ".tar",
+            BundleEncoding::Gzip => ".tar.gz",
+        };
         let file = tempfile::Builder::new()
             .prefix("mm-bundle-")
-            .suffix(".tar")
+            .suffix(suffix)
             .tempfile()
             .map_err(|source| MmError::Io {
                 context: "creating a temporary file for the bundle".to_owned(),
                 source,
             })?;
-        let (hash, bytes) = self.archive(&entries, file.as_file())?;
+        let (hash, bytes) = self.archive(&entries, file.as_file(), encoding)?;
         let path = file.into_temp_path();
         Ok(PreparedBundle {
             offer: BundleOffer {
@@ -207,11 +222,16 @@ impl GitCommitBundles {
         Ok(entries)
     }
 
-    /// Writes the entries' blobs as a tar archive: one `git cat-file`
-    /// answers for every object, and each file goes from its pipe into the
-    /// archive without being held in memory. Returns the archive's BLAKE3
-    /// and size.
-    fn archive(&self, entries: &[Tracked], file: &std::fs::File) -> Result<(String, u64), MmError> {
+    /// Writes the entries' blobs as a tar archive (plain or gzip-compressed):
+    /// one `git cat-file` answers for every object, and each file goes from its
+    /// pipe into the archive without being held in memory. Returns the wire
+    /// bundle's BLAKE3 and size.
+    fn archive(
+        &self,
+        entries: &[Tracked],
+        file: &std::fs::File,
+        encoding: BundleEncoding,
+    ) -> Result<(String, u64), MmError> {
         let failed = |source: std::io::Error| MmError::Io {
             context: "building the bundle".to_owned(),
             source,
@@ -239,12 +259,17 @@ impl GitCommitBundles {
         // and neither side may wait for the other with a full pipe.
         let asking = std::thread::spawn(move || stdin.write_all(objects.as_bytes()));
         let mut objects = BufReader::new(stdout);
-        let mut builder = tar::Builder::new(Hashing::new(file));
-        builder.mode(tar::HeaderMode::Deterministic);
-        let written = entries
-            .iter()
-            .try_for_each(|entry| append(&mut builder, &mut objects, entry));
-        let finished = written.and_then(|()| builder.into_inner());
+        let finished = match encoding {
+            BundleEncoding::Plain => write_archive(Hashing::new(file), entries, &mut objects),
+            BundleEncoding::Gzip => {
+                // `GzBuilder::new()` leaves mtime at 0 and omits filename/comment
+                // so the compressed bundle is deterministic for a given commit.
+                let encoder =
+                    flate2::GzBuilder::new().write(Hashing::new(file), flate2::Compression::fast());
+                write_archive(encoder, entries, &mut objects)
+                    .and_then(flate2::write::GzEncoder::finish)
+            }
+        };
         drop(objects);
         if let Err(error) = child.wait() {
             tracing::debug!(%error, "git cat-file did not end cleanly");
@@ -266,8 +291,16 @@ impl GitCommitBundles {
 #[async_trait]
 impl CommitBundles for GitCommitBundles {
     async fn bundle(&self, commit: &str) -> Result<PreparedBundle, MmError> {
+        self.bundle_encoded(commit, BundleEncoding::Plain).await
+    }
+
+    async fn bundle_encoded(
+        &self,
+        commit: &str,
+        encoding: BundleEncoding,
+    ) -> Result<PreparedBundle, MmError> {
         let (bundles, commit) = (self.clone(), commit.to_owned());
-        tokio::task::spawn_blocking(move || bundles.build(&commit))
+        tokio::task::spawn_blocking(move || bundles.build_encoded(&commit, encoding))
             .await
             .map_err(|error| MmError::State {
                 message: format!("building the bundle stopped: {error}"),
@@ -307,9 +340,23 @@ impl Tracked {
     }
 }
 
+/// Writes all `entries` into a deterministic tar archive over `writer`.
+fn write_archive<W: Write>(
+    writer: W,
+    entries: &[Tracked],
+    objects: &mut BufReader<std::process::ChildStdout>,
+) -> std::io::Result<W> {
+    let mut builder = tar::Builder::new(writer);
+    builder.mode(tar::HeaderMode::Deterministic);
+    entries
+        .iter()
+        .try_for_each(|entry| append(&mut builder, objects, entry))?;
+    builder.into_inner()
+}
+
 /// Appends one object from `git cat-file --batch` to the archive.
-fn append(
-    builder: &mut tar::Builder<Hashing<'_>>,
+fn append<W: Write>(
+    builder: &mut tar::Builder<W>,
     objects: &mut BufReader<std::process::ChildStdout>,
     entry: &Tracked,
 ) -> std::io::Result<()> {
@@ -352,7 +399,7 @@ fn append(
 
 /// A writer that hashes and counts what goes through it.
 struct Hashing<'a> {
-    file: &'a std::fs::File,
+    writer: std::io::BufWriter<&'a std::fs::File>,
     hasher: blake3::Hasher,
     written: u64,
 }
@@ -360,7 +407,7 @@ struct Hashing<'a> {
 impl<'a> Hashing<'a> {
     fn new(file: &'a std::fs::File) -> Self {
         Self {
-            file,
+            writer: std::io::BufWriter::new(file),
             hasher: blake3::Hasher::new(),
             written: 0,
         }
@@ -369,13 +416,13 @@ impl<'a> Hashing<'a> {
 
 impl Write for Hashing<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        let count = self.file.write(bytes)?;
+        let count = self.writer.write(bytes)?;
         self.hasher.update(&bytes[..count]);
         self.written = self.written.saturating_add(count as u64);
         Ok(count)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        self.file.flush()
+        self.writer.flush()
     }
 }

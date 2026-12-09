@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 
+use crate::domain::delivery::BundleEncoding;
 use crate::domain::error::MmError;
 
 /// One commit's bundle on this machine, ready to send to hosts that take
@@ -19,4 +20,14 @@ pub struct PreparedBundle {
 #[async_trait]
 pub trait CommitBundles: Send + Sync {
     async fn bundle(&self, commit: &str) -> Result<PreparedBundle, MmError>;
+
+    /// Builds the bundle of `commit` using `encoding`. Implementations that
+    /// only produce plain tar archives fall back to [`Self::bundle`].
+    async fn bundle_encoded(
+        &self,
+        commit: &str,
+        _encoding: BundleEncoding,
+    ) -> Result<PreparedBundle, MmError> {
+        self.bundle(commit).await
+    }
 }

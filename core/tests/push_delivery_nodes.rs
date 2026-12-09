@@ -5,14 +5,16 @@
 //! other files is refused.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use mm::app::ports::{CommitBundles, ExecStream, LogStream, PreparedBundle, RemoteTransport};
 use mm::app::{RemoteEnvironment, RemoteNode};
 use mm::domain::build::BuildReceipt;
-use mm::domain::delivery::{BundleOffer, Delivered, Delivery, OfferedBundle};
+use mm::domain::delivery::{
+    BundleEncoding, BundleOffer, Delivered, Delivery, GZIP_BUNDLE_ENCODING, OfferedBundle,
+};
 use mm::domain::deployment::DeploymentResult;
 use mm::domain::error::MmError;
 use mm::domain::host_policy::{EnvironmentAccessRecord, HostPolicy};
@@ -55,6 +57,10 @@ struct Node {
     holds: AtomicBool,
     /// The bundle the node says it planned from, when not the delivered one.
     plans_from: Mutex<Option<String>>,
+    /// The `NodeFacts` this node returns, or `None` to simulate an older or
+    /// unscripted node endpoint.
+    facts: Mutex<Option<NodeFacts>>,
+    node_queries: AtomicUsize,
     calls: Mutex<Vec<String>>,
     offers: Mutex<Vec<(BundleOffer, bool)>>,
 }
@@ -66,13 +72,34 @@ impl Node {
             digit,
             holds: AtomicBool::new(false),
             plans_from: Mutex::new(None),
+            facts: Mutex::new(None),
+            node_queries: AtomicUsize::new(0),
             calls: Mutex::new(Vec::new()),
             offers: Mutex::new(Vec::new()),
         })
     }
 
+    fn advertise_encodings(&self, encodings: &[&str]) {
+        *locked(&self.facts) = Some(NodeFacts {
+            node: Some(self.name.clone()),
+            daemon_version: "0.1.7".to_owned(),
+            private_address: None,
+            deployed: None,
+            rollout: None,
+            engine: None,
+            daemon: None,
+            secret_store: None,
+            rollout_steps: mm::domain::rollout::NEWER_ROLLOUT_STEPS
+                .map(str::to_owned)
+                .to_vec(),
+            bundle_encodings: encodings.iter().map(|value| (*value).to_owned()).collect(),
+        });
+    }
+
     fn call(&self, method: &str, scope: &RemoteScope) {
-        assert_eq!(scope.node.as_deref(), Some(self.name.as_str()));
+        if let Some(node) = scope.node.as_deref() {
+            assert_eq!(node, self.name.as_str());
+        }
         locked(&self.calls).push(method.to_owned());
     }
 
@@ -216,7 +243,11 @@ impl RemoteTransport for Node {
     }
 
     async fn node(&self, _scope: RemoteScope) -> Result<NodeFacts, MmError> {
-        unused()
+        self.node_queries.fetch_add(1, Ordering::SeqCst);
+        match locked(&self.facts).clone() {
+            Some(facts) => Ok(facts),
+            None => unused(),
+        }
     }
 
     async fn plan_team_sync(
@@ -259,6 +290,7 @@ impl RemoteTransport for Node {
 #[derive(Default)]
 struct Checkout {
     built: Mutex<Vec<String>>,
+    encodings: Mutex<Vec<BundleEncoding>>,
     /// A clone that does not hold the commit.
     shallow: bool,
 }
@@ -266,7 +298,16 @@ struct Checkout {
 #[async_trait]
 impl CommitBundles for Checkout {
     async fn bundle(&self, commit: &str) -> Result<PreparedBundle, MmError> {
+        self.bundle_encoded(commit, BundleEncoding::Plain).await
+    }
+
+    async fn bundle_encoded(
+        &self,
+        commit: &str,
+        encoding: BundleEncoding,
+    ) -> Result<PreparedBundle, MmError> {
         locked(&self.built).push(commit.to_owned());
+        locked(&self.encodings).push(encoding);
         let bundle = (!self.shallow).then(|| OfferedBundle {
             hash: bundle_hash(),
             bytes: 2048,
@@ -425,6 +466,101 @@ async fn a_target_whose_hosts_fetch_is_planned_without_a_delivery() -> TestResul
     for node in &nodes {
         assert!(!node.calls().contains(&"deliver".to_owned()));
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn uses_gzip_when_every_selected_node_advertises_it_and_reuses_facts() -> TestResult {
+    let checkout = Arc::new(Checkout::default());
+    let (environment, nodes) = cluster(Some(Arc::clone(&checkout)))?;
+    for node in &nodes {
+        node.advertise_encodings(&[GZIP_BUNDLE_ENCODING]);
+    }
+    environment.plan_deployment(COMMIT, None, None).await?;
+    assert_eq!(
+        locked(&checkout.encodings).as_slice(),
+        [BundleEncoding::Gzip],
+        "every selected node advertised gzip"
+    );
+    for node in &nodes {
+        assert_eq!(
+            node.node_queries.load(Ordering::SeqCst),
+            1,
+            "{} node facts should be queried once and reused by planning",
+            node.name
+        );
+    }
+    environment.plan_team_sync(COMMIT, None).await?;
+    assert_eq!(
+        locked(&checkout.encodings).as_slice(),
+        [BundleEncoding::Gzip, BundleEncoding::Gzip]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn falls_back_to_plain_when_any_selected_node_lacks_gzip() -> TestResult {
+    let checkout = Arc::new(Checkout::default());
+    let (environment, nodes) = cluster(Some(Arc::clone(&checkout)))?;
+    nodes[0].advertise_encodings(&[GZIP_BUNDLE_ENCODING]);
+    nodes[1].advertise_encodings(&[GZIP_BUNDLE_ENCODING]);
+    // db-1 represents an older mmd that advertises no bundle_encodings.
+    nodes[2].advertise_encodings(&[]);
+    environment.plan_deployment(COMMIT, None, None).await?;
+    assert_eq!(
+        locked(&checkout.encodings).as_slice(),
+        [BundleEncoding::Plain],
+        "mixed cluster falls back to plain tar"
+    );
+    // When only the upgraded nodes are selected, gzip is used.
+    let upgraded = vec!["app-1".to_owned(), "app-2".to_owned()];
+    environment
+        .plan_deployment(COMMIT, None, Some(&upgraded))
+        .await?;
+    assert_eq!(
+        locked(&checkout.encodings).as_slice(),
+        [BundleEncoding::Plain, BundleEncoding::Gzip]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn single_host_push_target_negotiates_gzip_from_node_facts() -> TestResult {
+    let fake = Node::new("production", "1");
+    let single_scope = RemoteScope {
+        project_id: ProjectId(uuid::Uuid::from_u128(7)),
+        environment: "production".to_owned(),
+        target: "production".to_owned(),
+        target_fingerprint: "a".repeat(64),
+        runtime: RuntimeKind::DockerCompose,
+        node: None,
+    };
+    let checkout = Arc::new(Checkout::default());
+    let environment = RemoteEnvironment::new(
+        "production".to_owned(),
+        vec![RemoteNode {
+            name: None,
+            host: "203.0.113.10".to_owned(),
+            port: 22,
+            repo_address: None,
+            private_address: None,
+            transport: Ok(Arc::clone(&fake) as Arc<dyn RemoteTransport>),
+            scope: single_scope,
+            placed: None,
+        }],
+    )?
+    .with_pushed_commits(Some(Arc::clone(&checkout) as Arc<dyn CommitBundles>));
+
+    fake.advertise_encodings(&[GZIP_BUNDLE_ENCODING]);
+    environment.plan_deployment(COMMIT, None, None).await?;
+
+    fake.advertise_encodings(&[]);
+    environment.plan_deployment(COMMIT, None, None).await?;
+
+    assert_eq!(
+        locked(&checkout.encodings).as_slice(),
+        [BundleEncoding::Gzip, BundleEncoding::Plain]
+    );
     Ok(())
 }
 
