@@ -127,6 +127,8 @@ async fn snapshots_context_and_never_passes_secret_material_as_an_argument()
         version_embedded: false,
         reuse_policy: crate::domain::build::BuildReusePolicy::Allowed,
         input_fingerprint: "0".repeat(64),
+        cache_from: Vec::new(),
+        cache_to: Vec::new(),
         variants: Vec::new(),
     };
     let variant = ImageBuildVariantPlan {
@@ -714,6 +716,76 @@ fn build_command_defaults_the_epoch_and_rewrites_timestamps()
     Ok(())
 }
 
+#[test]
+fn build_command_passes_cache_from_and_gates_cache_to_on_publish()
+-> Result<(), Box<dyn std::error::Error>> {
+    let project = crate::test_support::tempdir()?;
+    fs::create_dir(project.path().join("app"))?;
+    fs::write(project.path().join("app/Dockerfile"), "FROM scratch\n")?;
+    let artifacts = crate::test_support::tempdir()?;
+    let builder = DockerBuildxBuilder::new(
+        Arc::new(RecordingProcess::default()),
+        artifacts.path().join("builds"),
+    );
+    let operation_id = crate::domain::operation::OperationId::new();
+    let _guard = builder.begin_operation(operation_id)?;
+    let mut unit = live_unit(project.path(), "app", "example.test/app")?;
+    unit.cache_from = vec![
+        "type=registry,ref=example.test/app:buildcache".to_owned(),
+        "type=gha,scope=app".to_owned(),
+    ];
+    unit.cache_to = vec!["type=registry,ref=example.test/app:buildcache,mode=max".to_owned()];
+    let variant = ImageBuildVariantPlan {
+        target: None,
+        tag_suffix: String::new(),
+        tags: vec!["test".to_owned()],
+        stage: None,
+        args: BTreeMap::new(),
+    };
+    let build_args = |publish: bool| -> Result<Vec<String>, MmError> {
+        let request = BuildVariantRequest {
+            operation_id,
+            project_root: project.path(),
+            plan_hash: &"3".repeat(64),
+            platforms: &["linux/amd64".to_owned()],
+            publish,
+            unit: &unit,
+            variant: &variant,
+            secrets: &BTreeMap::new(),
+            dependencies: &[],
+            upstream_contexts: &[],
+            engine: None,
+        };
+        let staging = prepare_build_staging(&builder.artifacts, &request)?;
+        let command = build_command("docker", &request, &staging)?;
+        Ok(command.arguments().map(str::to_owned).collect())
+    };
+
+    let published = build_args(true)?;
+    assert_eq!(
+        values(&published, "--cache-from"),
+        [
+            "type=registry,ref=example.test/app:buildcache",
+            "type=gha,scope=app"
+        ]
+    );
+    assert_eq!(
+        values(&published, "--cache-to"),
+        ["type=registry,ref=example.test/app:buildcache,mode=max"]
+    );
+
+    let archived = build_args(false)?;
+    assert_eq!(
+        values(&archived, "--cache-from"),
+        [
+            "type=registry,ref=example.test/app:buildcache",
+            "type=gha,scope=app"
+        ]
+    );
+    assert!(values(&archived, "--cache-to").is_empty());
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires a live Docker Buildx builder"]
 async fn live_local_graph_resolves_parent_from_its_oci_digest()
@@ -879,6 +951,8 @@ fn live_unit(root: &Path, module: &str, repository: &str) -> Result<ImageBuildUn
         version_embedded: false,
         reuse_policy: BuildReusePolicy::Allowed,
         input_fingerprint: "0".repeat(64),
+        cache_from: Vec::new(),
+        cache_to: Vec::new(),
         variants: Vec::new(),
     })
 }

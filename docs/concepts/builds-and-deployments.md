@@ -376,6 +376,44 @@ every publish. To skip it for modules whose inputs have not changed, import an
 earlier receipt with `mm build import --cache-only` first, as described in
 [Import a build](#import-a-build).
 
+### Parallel builds and BuildKit layer caches
+
+Independent modules in a build plan run concurrently in topological waves (up to
+4 at once). Modules that build `FROM` another first-party module wait for their
+upstream producers to finish, and build results are always recorded in plan
+order.
+
+On stateless CI runners that start with an empty BuildKit cache, configure
+optional Buildx `cache-from` and `cache-to` specs at the top level under
+`build:` (inherited by every module) or per module under
+`modules.<name>.build:` (replaces the top-level list for that module):
+
+```yaml
+modules:
+  api:
+    path: apps/api
+    build:
+      image: ghcr.io/acme/api
+      cache-from:
+        - type=registry,ref=ghcr.io/acme/api:buildcache
+      cache-to:
+        - type=registry,ref=ghcr.io/acme/api:buildcache,mode=max
+```
+
+Supported Buildx cache backends are `registry`, `gha`, `local`, `inline`
+(`cache-to` only), `s3`, and `azblob`. Keep credentials out of configuration;
+Buildx uses your registry login (`docker login`) or the CI runner's environment
+variables (`ACTIONS_*`, `AWS_*`, `AZURE_STORAGE_*`).
+
+- `mm build --publish` passes both `--cache-from` and `--cache-to`.
+- A Buildx archive build without `--publish` passes `--cache-from` only and
+  never exports cache.
+- Local engine builds (`mm dev up` and local-target `mm build`) use the local
+  engine's own cache and ignore `cache-from` and `cache-to`.
+- Cache settings are build hints only: changing them does not change a module's
+  input fingerprint, force local rebuilds, or prevent promoting a build receipt
+  to another environment.
+
 ### Change runtime environment variables
 
 Runtime settings, including environment bindings, service `env` values, domains,

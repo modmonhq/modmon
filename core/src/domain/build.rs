@@ -16,9 +16,11 @@ pub use tags::{automatic_tags, build_version, suffixed_tags};
 mod build_import;
 pub use build_import::{BuildImportImage, BuildImportPlan, IMPORT_PLAN_SCHEMA};
 mod build_receipt;
+mod cache;
 mod content;
 mod context_ignore;
 pub use build_receipt::{BuildReceipt, BuildReceiptOrigin, PromotedReceipt, RECEIPT_SCHEMA};
+pub use cache::{BuildCacheDirection, BuildCacheType, build_cache_type, validate_build_cache_spec};
 pub use content::{IndexedImages, manifest_digest};
 pub use context_ignore::{ContextIgnore, IgnoreVerdict, InvalidIgnoreLine};
 mod fingerprint;
@@ -178,6 +180,10 @@ pub struct ImageBuildUnitPlan {
     pub version_embedded: bool,
     pub reuse_policy: BuildReusePolicy,
     pub input_fingerprint: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cache_from: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cache_to: Vec<String>,
     pub variants: Vec<ImageBuildVariantPlan>,
 }
 
@@ -524,6 +530,7 @@ impl ImageBuildPlan {
         if unit.variants.is_empty() {
             return Err(format!("module '{}' has no build variants", unit.module));
         }
+        cache::validate_unit_cache(unit, self.publish, self.engine.is_some())?;
         Ok(())
     }
 

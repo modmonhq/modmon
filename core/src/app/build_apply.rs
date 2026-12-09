@@ -226,91 +226,11 @@ impl BuildService {
         self.record_phase(operation_id, OperationPhase::Build)?;
         let operation_guard = self.ports.builder.begin_operation(operation_id)?;
         let earlier = self.earlier_local_build(project_root, plan)?;
-        let mut built = BuiltSoFar::default();
-        for unit in &plan.units {
-            let secrets = self
-                .resolve_unit_secrets(unit, config, &plan.environment)
-                .await?;
-            let secret_revisions = self
-                .secret_revisions_for_reuse(unit, config, &plan.environment)
-                .await?;
-            for variant in &unit.variants {
-                let run = VariantRun {
-                    operation_id,
-                    project_root,
-                    plan,
-                    unit,
-                    variant,
-                    secrets: &secrets,
-                    secret_revisions: &secret_revisions,
-                    earlier: earlier.as_ref(),
-                };
-                self.execute_variant(&run, &mut built).await?;
-            }
-        }
+        let (images, dependencies) = self
+            .execute_waves(operation_id, project_root, config, plan, earlier.as_ref())
+            .await?;
         self.record_phase(operation_id, OperationPhase::Verify)?;
-        validated_build_result(
-            operation_id,
-            plan,
-            built.images,
-            built.dependencies,
-            operation_guard,
-        )
-    }
-
-    async fn execute_variant(
-        &self,
-        run: &VariantRun<'_>,
-        built: &mut BuiltSoFar,
-    ) -> Result<(), MmError> {
-        let VariantRun {
-            operation_id,
-            plan,
-            unit,
-            variant,
-            secret_revisions,
-            earlier,
-            ..
-        } = *run;
-        let prepared = inject_upstream_digests(plan, unit, variant, &built.images)?;
-        let fingerprint = unit_execution_fingerprint(
-            &unit.input_fingerprint,
-            &plan.environment,
-            Some(variant),
-            &prepared.upstream_digests,
-            secret_revisions,
-        )
-        .map_err(|message| MmError::Build { message })?;
-        let previous = (unit.reuse_policy != BuildReusePolicy::Forbidden && plan.engine.is_none())
-            .then(|| {
-                built
-                    .by_fingerprint
-                    .get(&fingerprint)
-                    .and_then(|index| built.images.get(*index))
-            })
-            .flatten();
-        let image = if let Some(previous) = previous {
-            self.reuse_current_execution(previous, unit, variant, &fingerprint, plan.publish)
-                .await?
-        } else if let Some(reused) = self
-            .try_reuse(operation_id, plan, unit, variant, &fingerprint)
-            .await?
-        {
-            reused
-        } else if let Some(reused) = self
-            .reuse_local(plan, unit, variant, &fingerprint, earlier)
-            .await?
-        {
-            reused
-        } else {
-            self.build_new(run, &prepared, &fingerprint).await?
-        };
-        let mut image = image;
-        image.secret_revisions = secret_revisions.clone();
-        built.by_fingerprint.insert(fingerprint, built.images.len());
-        built.images.push(image);
-        built.dependencies.extend(prepared.dependencies);
-        Ok(())
+        validated_build_result(operation_id, plan, images, dependencies, operation_guard)
     }
 
     async fn build_new(
@@ -621,7 +541,6 @@ impl BuildService {
 #[derive(Default)]
 struct BuiltSoFar {
     images: Vec<BuiltImage>,
-    dependencies: Vec<ResolvedBuildDependency>,
     by_fingerprint: BTreeMap<String, usize>,
 }
 
@@ -632,8 +551,6 @@ struct VariantRun<'a> {
     unit: &'a ImageBuildUnitPlan,
     variant: &'a ImageBuildVariantPlan,
     secrets: &'a BTreeMap<String, SecretMaterial>,
-    secret_revisions: &'a BTreeMap<String, String>,
-    earlier: Option<&'a ImageBuildResult>,
 }
 
 struct ExecutedBuild {
@@ -775,6 +692,7 @@ fn require_plan_hash(plan: &ImageBuildPlan, expected: &str) -> Result<(), MmErro
 mod import;
 mod local;
 mod secret_state;
+mod waves;
 pub use local::LocalBuild;
 
 #[cfg(test)]

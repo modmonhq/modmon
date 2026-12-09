@@ -34,6 +34,7 @@ pub(super) fn validate_modules(context: &ValidationContext<'_>, report: &mut Val
 }
 
 fn validate_build_platforms(document: &ConfigDocument, report: &mut ValidationReport) {
+    let config_file = document.source("build");
     for platform in &document.config.build.platforms {
         if !is_oci_platform(platform) {
             report.push(
@@ -43,10 +44,17 @@ fn validate_build_platforms(document: &ConfigDocument, report: &mut ValidationRe
                         "build platform '{platform}' must use a lowercase os/architecture[/variant] form"
                     ),
                 )
-                .at_path(document.source("build")),
+                .at_path(config_file),
             );
         }
     }
+    validate_build_cache(
+        config_file,
+        "build",
+        &document.config.build.cache_from,
+        &document.config.build.cache_to,
+        report,
+    );
 }
 
 fn validate_module_path(
@@ -150,6 +158,13 @@ fn validate_build_inputs(
         document,
         &format!("module '{module_name}'"),
         &build.args,
+        report,
+    );
+    validate_build_cache(
+        config_file,
+        &format!("module '{module_name}'"),
+        &build.cache_from,
+        &build.cache_to,
         report,
     );
     for (secret_id, secret_name) in &build.secrets {
@@ -718,7 +733,9 @@ pub(super) fn visit_build_dependency<'a>(
 }
 
 mod build_targets;
-use build_targets::{sets_build_arg, validate_build_args, validate_build_targets};
+use build_targets::{
+    sets_build_arg, validate_build_args, validate_build_cache, validate_build_targets,
+};
 
 #[cfg(test)]
 mod tests;

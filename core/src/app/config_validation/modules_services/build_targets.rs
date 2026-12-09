@@ -108,3 +108,59 @@ pub(super) fn sets_build_arg(build: &ModuleBuildConfig, arg: &str) -> bool {
             .values()
             .any(|target| target.args().contains_key(arg))
 }
+
+pub(super) fn validate_build_cache(
+    config_file: &Path,
+    owner: &str,
+    cache_from: &[String],
+    cache_to: &[String],
+    report: &mut ValidationReport,
+) {
+    validate_cache_specs(
+        config_file,
+        owner,
+        "cache-from",
+        cache_from,
+        crate::domain::build::BuildCacheDirection::From,
+        report,
+    );
+    validate_cache_specs(
+        config_file,
+        owner,
+        "cache-to",
+        cache_to,
+        crate::domain::build::BuildCacheDirection::To,
+        report,
+    );
+}
+
+fn validate_cache_specs(
+    config_file: &Path,
+    owner: &str,
+    field: &str,
+    specs: &[String],
+    direction: crate::domain::build::BuildCacheDirection,
+    report: &mut ValidationReport,
+) {
+    let mut seen = BTreeSet::new();
+    for spec in specs {
+        if let Err(reason) = crate::domain::build::validate_build_cache_spec(spec, direction) {
+            report.push(
+                Diagnostic::error(
+                    "MM_BUILD_CACHE_INVALID",
+                    format!("{owner} {field} '{spec}' is invalid: {reason}"),
+                )
+                .at_path(config_file),
+            );
+        }
+        if !seen.insert(spec) {
+            report.push(
+                Diagnostic::error(
+                    "MM_BUILD_CACHE_DUPLICATE",
+                    format!("{owner} lists {field} '{spec}' more than once"),
+                )
+                .at_path(config_file),
+            );
+        }
+    }
+}

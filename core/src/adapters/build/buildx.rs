@@ -17,7 +17,8 @@ use crate::app::ports::{
     UpstreamBuildContext,
 };
 use crate::domain::build::{
-    BuiltImage, ImageBuildUnitPlan, ImageBuildVariantPlan, LocalImageEngine,
+    BuildCacheType, BuiltImage, ImageBuildUnitPlan, ImageBuildVariantPlan, LocalImageEngine,
+    build_cache_type,
 };
 use crate::domain::error::MmError;
 use crate::domain::runtime::DOCKER_INHERITED_ENVIRONMENT;
@@ -343,6 +344,7 @@ fn build_command(
             .arg("--tag")
             .arg(format!("{}:{tag}", request.unit.image));
     }
+    command = apply_build_cache(command, request);
     for (id, path) in &staging.secret_paths {
         command = command
             .arg("--secret")
@@ -354,6 +356,84 @@ fn build_command(
         }
     }
     Ok(command.arg(staging.snapshot.to_string_lossy()))
+}
+
+const GHA_CACHE_PUBLIC_ENVIRONMENT: &[&str] = &[
+    "ACTIONS_CACHE_URL",
+    "ACTIONS_RESULTS_URL",
+    "ACTIONS_CACHE_SERVICE_V2",
+];
+
+const GHA_CACHE_SENSITIVE_ENVIRONMENT: &[&str] = &["ACTIONS_RUNTIME_TOKEN"];
+
+const S3_CACHE_PUBLIC_ENVIRONMENT: &[&str] = &[
+    "AWS_ACCESS_KEY_ID",
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+    "AWS_PROFILE",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    "AWS_CONFIG_FILE",
+    "AWS_WEB_IDENTITY_TOKEN_FILE",
+    "AWS_ROLE_ARN",
+];
+
+const S3_CACHE_SENSITIVE_ENVIRONMENT: &[&str] = &["AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"];
+
+const AZBLOB_CACHE_PUBLIC_ENVIRONMENT: &[&str] = &["AZURE_STORAGE_ACCOUNT"];
+
+const AZBLOB_CACHE_SENSITIVE_ENVIRONMENT: &[&str] =
+    &["AZURE_STORAGE_KEY", "AZURE_STORAGE_SAS_TOKEN"];
+
+fn apply_build_cache(mut command: CommandSpec, request: &BuildVariantRequest<'_>) -> CommandSpec {
+    let cache_to: &[String] = if request.publish {
+        &request.unit.cache_to
+    } else {
+        &[]
+    };
+    let mut needs_gha = false;
+    let mut needs_s3 = false;
+    let mut needs_azblob = false;
+    for spec in &request.unit.cache_from {
+        command = command.arg("--cache-from").arg(spec);
+        mark_cache_environment(spec, &mut needs_gha, &mut needs_s3, &mut needs_azblob);
+    }
+    for spec in cache_to {
+        command = command.arg("--cache-to").arg(spec);
+        mark_cache_environment(spec, &mut needs_gha, &mut needs_s3, &mut needs_azblob);
+    }
+    if needs_gha {
+        command = command.inherit_environment(GHA_CACHE_PUBLIC_ENVIRONMENT);
+        command = inherit_sensitive_environment(command, GHA_CACHE_SENSITIVE_ENVIRONMENT);
+    }
+    if needs_s3 {
+        command = command.inherit_environment(S3_CACHE_PUBLIC_ENVIRONMENT);
+        command = inherit_sensitive_environment(command, S3_CACHE_SENSITIVE_ENVIRONMENT);
+    }
+    if needs_azblob {
+        command = command.inherit_environment(AZBLOB_CACHE_PUBLIC_ENVIRONMENT);
+        command = inherit_sensitive_environment(command, AZBLOB_CACHE_SENSITIVE_ENVIRONMENT);
+    }
+    command
+}
+
+fn inherit_sensitive_environment(mut command: CommandSpec, keys: &[&str]) -> CommandSpec {
+    for key in keys {
+        if let Ok(value) = std::env::var(key) {
+            command = command
+                .redact_value(value.clone())
+                .sensitive_environment(*key, value);
+        }
+    }
+    command
+}
+
+fn mark_cache_environment(spec: &str, gha: &mut bool, s3: &mut bool, azblob: &mut bool) {
+    match build_cache_type(spec) {
+        Some(BuildCacheType::Gha) => *gha = true,
+        Some(BuildCacheType::S3) => *s3 = true,
+        Some(BuildCacheType::Azblob) => *azblob = true,
+        Some(BuildCacheType::Registry | BuildCacheType::Local | BuildCacheType::Inline) | None => {}
+    }
 }
 
 async fn inspect_remote_digest(
