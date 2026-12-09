@@ -89,6 +89,12 @@ impl Walk<'_> {
                         ProgressStep::Note(format!("job {} succeeded (run {})", run.job, run.id)),
                     );
                 }
+                Ok(RolloutAnswer::JobSkipped) => {
+                    self.say(
+                        index,
+                        ProgressStep::Note(format!("job {} skipped (unchanged)", planned.job)),
+                    );
+                }
                 Ok(RolloutAnswer::Failed(failure)) => {
                     return Some(Fault {
                         code: failure.code.clone(),

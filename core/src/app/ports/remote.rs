@@ -132,14 +132,14 @@ pub trait RemoteUseCases: Send + Sync {
     }
 
     /// Runs job `job` of `stack` for the deployment `begin_rollout` opened,
-    /// to its end.
+    /// to its end, or skips it when `skip-when-unchanged` applies.
     async fn roll_job(
         &self,
         _context: &RemoteRequestContext,
         _deployment_plan_hash: &str,
         _stack: &str,
         _job: &str,
-    ) -> Result<JobRun, MmError> {
+    ) -> Result<crate::app::JobStepOutcome, MmError> {
         Err(MmError::Environment {
             message: "this daemon does not run jobs in a deployment".to_owned(),
         })

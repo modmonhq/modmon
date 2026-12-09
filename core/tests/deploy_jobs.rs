@@ -165,3 +165,33 @@ fn every_node_files_its_runs_of_one_cluster_deployment_under_the_cluster_plan() 
     let one_host = OnceRecord::started(None, None, (None, "3bd0d1d36850aa"), 1);
     assert_eq!(one_host.plan_hash, "3bd0d1d36850aa");
 }
+
+#[test]
+fn skip_when_unchanged_is_omitted_by_default_and_kept_when_enabled() -> TestResult {
+    let jobs = "  \
+        always: {module: shop, service: web, command: [always], run: before-deploy}\n  \
+        migrate: {module: shop, service: web, command: [migrate], run: before-deploy, skip-when-unchanged: true}\n";
+    let config = config(jobs)?;
+    let policy = RolloutPolicy::from_config(&config, "production")?;
+    let always = policy
+        .jobs
+        .iter()
+        .find(|job| job.job == "always")
+        .ok_or("missing always job")?;
+    let migrate = policy
+        .jobs
+        .iter()
+        .find(|job| job.job == "migrate")
+        .ok_or("missing migrate job")?;
+    assert!(!always.skip_when_unchanged);
+    assert!(migrate.skip_when_unchanged);
+
+    let always_json = serde_json::to_value(always)?;
+    assert!(
+        always_json.get("skip_when_unchanged").is_none(),
+        "default false is omitted for wire compatibility with older daemons: {always_json}"
+    );
+    let migrate_json = serde_json::to_value(migrate)?;
+    assert_eq!(migrate_json["skip_when_unchanged"], true);
+    Ok(())
+}

@@ -771,6 +771,7 @@ fn job() -> JobConfig {
         command: vec!["run".to_owned(), "task".to_owned()],
         environments: None,
         run: None,
+        skip_when_unchanged: false,
         timeout: DurationSpec("10s".to_owned()),
         retry: RetryPolicyConfig {
             attempts: 2,

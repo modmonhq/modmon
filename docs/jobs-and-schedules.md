@@ -227,6 +227,7 @@ jobs:
     command: ["php", "artisan", "migrate", "--force"]
     timeout: 10m
     run: before-deploy
+    skip-when-unchanged: true # optional; skip when the stack is unchanged on the job's node
   clear-cache:
     module: app
     service: web
@@ -247,7 +248,12 @@ jobs:
   first; everything else in the stack waits for the job. If the job fails,
   the deployment stops there: the services that started first go back to
   the previous version (one the previous version did not have is removed),
-  and everything else keeps running untouched.
+  and everything else keeps running untouched. Set `skip-when-unchanged: true`
+  to skip launching the job when its stack on the job's node already runs
+  what the deployment would start (using the same unchanged-stack check as
+  skipping unchanged stacks; when the stack changed or the host always
+  applies stacks, the job runs as usual). `skip-when-unchanged` is only
+  allowed when `run` is `before-deploy`.
 - `after-deploy` runs on every deployment once it converged. If it fails,
   the deployment stays and `mm deploy` exits non-zero with the job's output.
 - `once` starts the first time the environment is deployed with the job,

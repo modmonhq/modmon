@@ -329,6 +329,9 @@ pub enum RolloutAnswer {
     StacksRolled(Vec<StackRolled>),
     /// The job of a `Job` step ran and succeeded.
     JobRan(Box<crate::domain::scheduler::JobRun>),
+    /// The job of a `Job` step did not run because its stack on this host
+    /// already runs what the plan would start (`skip-when-unchanged: true`).
+    JobSkipped,
     /// The stack did not become healthy, or a job failed. The host is left
     /// as it is; the client decides whether to roll back.
     Failed(StepFailure),

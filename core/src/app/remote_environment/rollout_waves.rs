@@ -31,68 +31,75 @@ impl Walk<'_> {
         None
     }
 
-    /// The stages of one wave on every node that runs one of them, at the
-    /// same time; then every node has to resolve what they started.
+    /// The stages of one wave, batch by batch: within each batch, every node
+    /// in the batch rolls out its stacks of the wave at the same time, and
+    /// every node has to resolve what they started before the next batch
+    /// begins.
     async fn shared_wave(&mut self, stages: &[&RolloutStage]) -> Option<Fault> {
-        let indices = (0..self.nodes.len())
-            .filter(|index| {
-                stages.iter().any(|stage| {
-                    stage
-                        .batches
-                        .iter()
-                        .flatten()
-                        .any(|node| node == self.name(*index))
+        let batches = stages
+            .iter()
+            .map(|stage| stage.batches.len())
+            .max()
+            .unwrap_or(0);
+        for batch in 0..batches {
+            let indices = (0..self.nodes.len())
+                .filter(|index| {
+                    stages.iter().any(|stage| {
+                        stage
+                            .batches
+                            .get(batch)
+                            .is_some_and(|nodes| nodes.iter().any(|node| node == self.name(*index)))
+                    })
                 })
-            })
-            .collect::<Vec<_>>();
-        let rolled = join_all(indices.iter().map(|index| {
-            let stacks = stages
-                .iter()
-                .filter(|stage| {
-                    stage
-                        .batches
-                        .iter()
-                        .flatten()
-                        .any(|node| node == self.name(*index))
-                })
-                .map(|stage| stage.stack.clone())
                 .collect::<Vec<_>>();
-            self.roll_stacks_on(*index, stacks, self.begun.contains(index))
-        }))
-        .await;
-        let mut fault = None;
-        let mut addresses = Vec::new();
-        let mut healthy = Vec::new();
-        for (step, (stacks, found)) in rolled {
-            if step.began && !self.begun.contains(&step.index) {
-                self.begun.push(step.index);
+            let rolled = join_all(indices.iter().map(|index| {
+                let stacks = stages
+                    .iter()
+                    .filter(|stage| {
+                        stage
+                            .batches
+                            .get(batch)
+                            .is_some_and(|nodes| nodes.iter().any(|node| node == self.name(*index)))
+                    })
+                    .map(|stage| stage.stack.clone())
+                    .collect::<Vec<_>>();
+                self.roll_stacks_on(*index, stacks, self.begun.contains(index))
+            }))
+            .await;
+            let mut fault = None;
+            let mut addresses = Vec::new();
+            let mut healthy = Vec::new();
+            for (step, (stacks, found)) in rolled {
+                if step.began && !self.begun.contains(&step.index) {
+                    self.begun.push(step.index);
+                }
+                fault = fault.or(step.fault);
+                addresses.extend(found);
+                healthy.push((step.index, stacks));
             }
-            fault = fault.or(step.fault);
-            addresses.extend(found);
-            healthy.push((step.index, stacks));
-        }
-        if fault.is_some() {
-            return fault;
-        }
-        if let Err(problem) = self.resolved_everywhere(&addresses).await {
-            let names = stages
-                .iter()
-                .map(|stage| stage.stack.as_str())
-                .collect::<Vec<_>>();
-            return Some(Fault {
-                index: indices.first().copied().unwrap_or_default(),
-                stack: None,
-                service: None,
-                text: format!("stacks '{}': {problem}", names.join("', '")),
-                log: Vec::new(),
-                undone: false,
-                preparing: false,
-                code: None,
-            });
-        }
-        for (index, stacks) in healthy {
-            for stack in stacks {
-                self.say(index, ProgressStep::Healthy(stack));
+            if fault.is_some() {
+                return fault;
+            }
+            if let Err(problem) = self.resolved_everywhere(&addresses).await {
+                let names = stages
+                    .iter()
+                    .map(|stage| stage.stack.as_str())
+                    .collect::<Vec<_>>();
+                return Some(Fault {
+                    index: indices.first().copied().unwrap_or_default(),
+                    stack: None,
+                    service: None,
+                    text: format!("stacks '{}': {problem}", names.join("', '")),
+                    log: Vec::new(),
+                    undone: false,
+                    preparing: false,
+                    code: None,
+                });
+            }
+            for (index, stacks) in healthy {
+                for stack in stacks {
+                    self.say(index, ProgressStep::Healthy(stack));
+                }
             }
         }
         None

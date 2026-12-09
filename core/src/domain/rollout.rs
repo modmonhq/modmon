@@ -45,10 +45,15 @@ pub use unchanged::{
 };
 #[path = "rollout/waves.rs"]
 mod waves;
-pub use waves::{STACKS_AT_ONCE, check_waves, shares_a_wave, waves_of};
+pub use waves::{
+    STACKS_AT_ONCE, check_waves, share_same_wave, shares_a_wave, waves_of, waves_of_with,
+};
 #[path = "rollout/versions.rs"]
 mod versions;
-pub use versions::{NEWER_ROLLOUT_STEPS, NodeSteps, knows_newer_steps};
+pub use versions::{
+    BATCHED_WAVES_STEP, DAEMON_ROLLOUT_STEPS, NEWER_ROLLOUT_STEPS, NodeSteps, knows_batched_waves,
+    knows_newer_steps,
+};
 #[path = "rollout/steps.rs"]
 mod steps;
 pub use steps::{
@@ -112,6 +117,10 @@ pub struct DeployJob {
     pub run: crate::domain::config::JobWhen,
     /// How long the job may run.
     pub timeout_seconds: u64,
+    /// Skip running this `before-deploy` job when its stack on this host
+    /// already runs what the plan would start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skip_when_unchanged: bool,
 }
 
 /// A job in a cluster rollout: which node runs it.
@@ -332,6 +341,7 @@ fn deploy_jobs(config: &MmConfig, environment: &str) -> Result<Vec<DeployJob>, S
             service: job.service.clone(),
             run,
             timeout_seconds: timeout.as_secs().max(1),
+            skip_when_unchanged: job.skip_when_unchanged,
         });
     }
     jobs.sort_by(|left, right| {
@@ -672,9 +682,10 @@ impl ClusterRollout {
             .map(|node| (node.node.clone(), node.daemon_version.clone()))
             .collect();
         let newer = self.older_nodes.is_empty();
+        let batched = newer && nodes.iter().all(|node| knows_batched_waves(&node.steps));
         self.pull_first = newer && !self.stages.is_empty();
         self.waves = if newer {
-            waves_of(&self.stages, after)
+            waves_of_with(&self.stages, after, batched)
         } else {
             Vec::new()
         };

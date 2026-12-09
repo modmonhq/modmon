@@ -95,6 +95,18 @@ fn validate_jobs(document: &ConfigDocument, report: &mut ValidationReport) {
                 .at_path(config_file),
             );
         }
+        if job.skip_when_unchanged && job.run != Some(crate::domain::config::JobWhen::BeforeDeploy)
+        {
+            report.push(
+                Diagnostic::error(
+                    "MM_JOB_SKIP_WHEN_UNCHANGED_INVALID",
+                    format!(
+                        "job '{name}' sets skip-when-unchanged, which is only supported when run is before-deploy"
+                    ),
+                )
+                .at_path(config_file),
+            );
+        }
         validate_job_environments(name, job, document, config_file, report);
     }
 }

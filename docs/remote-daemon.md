@@ -1381,8 +1381,9 @@ prints the list either way. `--output json` prints the same facts as
 `{"target": ..., "nodes": [...], "addresses": {...}}`. Each node has `name`,
 `host`, `port`, `mesh_address`, `state`, `reachable`, `problem`,
 `mmd_version`, and `deployed`. `rollout_steps` lists the newer rollout steps
-the node's `mmd` knows (`pull`, `stacks`); a deploy uses them only when every
-node lists them, and the field is left out for a node that lists none. `host`
+and capabilities the node's `mmd` knows (`pull`, `stacks`, `batched_waves`); a
+deploy uses each one only when every node lists it, and the field is left out
+for a node that lists none. `host`
 and `port` are the address this device connected to; when it is
 [this device's own](#reach-the-nodes-at-another-address), `repo_address` holds
 the one in `targets.yaml`.
@@ -1500,12 +1501,15 @@ up to date`.
 Stacks that `after:` does not order roll out side by side: the stacks of one
 layer of `after:` go together, each node rolling out up to four of its stacks
 at once, and the next layer starts once every node resolves what they started.
-A stack with `before-deploy` jobs, a service with `update.failure: pause`, or
-more than one batch of nodes rolls out alone, in its turn. The plan lists the
-stacks that go together, as in `side by side, each node up to 4 at once: api,
-cache, web`. With a node on an older release every stack rolls out alone
-until `mm target setup plan --upgrade` brings it up to date, and the plan names
-that node.
+Single-batch stacks in the same layer share a wave, and multi-batch stacks in
+the same layer that roll through the same node batches share a wave batch by
+batch (when every node's `mmd` lists `batched_waves`). A stack with
+`before-deploy` jobs, a service with `update.failure: pause`, or a batch
+schedule no other stack in its layer matches rolls out alone, in its turn. The
+plan lists the stacks that go together, as in `side by side, each node up to 4
+at once: api, cache, web`. With a node on an older release every stack rolls
+out alone until `mm target setup plan --upgrade` brings it up to date, and the
+plan names that node.
 
 A stack that did not change is left alone: when every container of it on a
 node already runs what the deployment would start (the same Compose

@@ -1176,6 +1176,10 @@
         "service": {
           "type": "string"
         },
+        "skip-when-unchanged": {
+          "description": "For a `before-deploy` job: skip running it when its stack on the host\nalready runs what the deployment would start.",
+          "type": "boolean"
+        },
         "timeout": {
           "type": "string",
           "default": "10m"

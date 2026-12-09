@@ -29,6 +29,7 @@ fn job() -> JobConfig {
         ],
         environments: None,
         run: None,
+        skip_when_unchanged: false,
         timeout: DurationSpec("10m".to_owned()),
         retry: RetryPolicyConfig {
             attempts: 3,
