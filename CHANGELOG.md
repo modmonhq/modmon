@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-09
+
+Remote protocol: 1. Every change in this release is additive: `mm` 0.1.8
+works with hosts on 0.1.2 through 0.1.7, and hosts on 0.1.8 keep serving
+`mm` 0.1.2 through 0.1.7. Against hosts on 0.1.2 through 0.1.7, `mm` 0.1.8
+skips global pre-pulling whenever `after:` separates planned stacks so each
+stack pulls in `after:` order; once hosts are upgraded to `mmd` 0.1.8,
+parallel per-layer pre-pulling (`pull_stacks`) activates automatically.
+
+### Fixed
+
+- Cluster deployments now respect `after:` dependency layers (including
+  transitive edges across omitted intermediate stacks) when pre-pulling
+  images, so layer-0 stacks such as a local registry or pull-through mirror
+  start and become healthy before dependent stacks pull their images (#143).
+  Upgrading `mm` to 0.1.8 fixes the ordering immediately; upgrading hosts to
+  `mmd` 0.1.8 enables parallel per-layer pre-pulling.
+- Cluster rollouts now start periodic lock lease renewal immediately after
+  taking the environment lock so slow layer image pulls keep leases alive
+  across every node (#143).
+
 ## [0.1.7] - 2026-12-09
 
 Remote protocol: 1. Every change in this release is additive: `mm` 0.1.7
