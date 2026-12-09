@@ -32,13 +32,41 @@ pub fn share_same_wave(left: &RolloutStage, right: &RolloutStage) -> bool {
         && ((left.batches.len() == 1 && right.batches.len() == 1) || left.batches == right.batches)
 }
 
-/// The layer of each stage: 0 for a stage that follows none of the others,
-/// else one more than the deepest stage it follows. `after` maps a stack to
-/// the stacks it follows.
+/// All stacks each stack transitively follows in `after`, guarding against
+/// cycles with a visited set so omitted intermediate stacks still preserve
+/// dependency order.
+fn transitive_after(
+    after: &BTreeMap<String, BTreeSet<String>>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut closure = BTreeMap::new();
+    for stack in after.keys() {
+        let mut seen = BTreeSet::new();
+        let mut pending = after
+            .get(stack)
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>();
+        while let Some(dependency) = pending.pop() {
+            if seen.insert(dependency.clone())
+                && let Some(next) = after.get(&dependency)
+            {
+                pending.extend(next.iter().cloned());
+            }
+        }
+        closure.insert(stack.clone(), seen);
+    }
+    closure
+}
+
+/// The layer of each stage: 0 for a stage that follows none of the others
+/// (directly or transitively), else one more than the deepest stage it
+/// follows. `after` maps a stack to the stacks it follows.
 fn layers(stages: &[RolloutStage], after: &BTreeMap<String, BTreeSet<String>>) -> Vec<usize> {
+    let reachable = transitive_after(after);
     let mut layers = vec![0; stages.len()];
     for (index, stage) in stages.iter().enumerate() {
-        let follows = after.get(&stage.stack);
+        let follows = reachable.get(&stage.stack);
         let layer = stages[..index]
             .iter()
             .enumerate()
@@ -147,6 +175,7 @@ pub fn check_waves(
             }
         }
     }
+    let reachable = transitive_after(after);
     for (index, stage) in stages.iter().enumerate() {
         let Some(wave) = wave_of[index] else {
             return Err(format!(
@@ -154,7 +183,7 @@ pub fn check_waves(
                 stage.stack
             ));
         };
-        for earlier in after.get(&stage.stack).into_iter().flatten() {
+        for earlier in reachable.get(&stage.stack).into_iter().flatten() {
             let before = stages
                 .iter()
                 .position(|other| &other.stack == earlier)
@@ -162,6 +191,85 @@ pub fn check_waves(
             if before.is_some_and(|before| before >= wave) {
                 return Err(format!(
                     "the cluster plan rolls stack '{}' out before or beside '{earlier}', which `after:` puts first",
+                    stage.stack
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The stages grouped by `after:` dependency layer, as indices into `stages`.
+/// Empty when every stage is in layer 0 (no planned stage follows another via
+/// `after:`).
+#[must_use]
+pub fn pull_layers_of(
+    stages: &[RolloutStage],
+    after: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<Vec<usize>> {
+    let stage_layers = layers(stages, after);
+    let max_layer = stage_layers.iter().copied().max().unwrap_or(0);
+    if max_layer == 0 {
+        return Vec::new();
+    }
+    let mut grouped = vec![Vec::new(); max_layer + 1];
+    for (index, layer) in stage_layers.into_iter().enumerate() {
+        grouped[layer].push(index);
+    }
+    grouped
+}
+
+/// Checks `pull_layers` against `pull_first`, `stages`, and this node's
+/// `after:` order: empty when unused, otherwise mutually exclusive with
+/// `pull_first`, at least two non-empty layers, every stage once, and every
+/// stage after the stages its `after:` puts first.
+pub fn check_pull_layers(
+    pull_layers: &[Vec<usize>],
+    pull_first: bool,
+    stages: &[RolloutStage],
+    after: &BTreeMap<String, BTreeSet<String>>,
+) -> Result<(), String> {
+    if pull_layers.is_empty() {
+        return Ok(());
+    }
+    if pull_first {
+        return Err(
+            "the cluster plan sets both global pre-pull and per-layer image pulls".to_owned(),
+        );
+    }
+    if pull_layers.len() < 2 {
+        return Err("the cluster plan's pull layers have fewer than two layers".to_owned());
+    }
+    let mut layer_of = vec![None; stages.len()];
+    for (number, layer) in pull_layers.iter().enumerate() {
+        if layer.is_empty() {
+            return Err("the cluster plan has an empty pull layer".to_owned());
+        }
+        for index in layer {
+            let slot = layer_of
+                .get_mut(*index)
+                .ok_or("the cluster plan's pull layers name a stage it does not have")?;
+            if slot.replace(number).is_some() {
+                return Err("the cluster plan's pull layers name a stage twice".to_owned());
+            }
+        }
+    }
+    let reachable = transitive_after(after);
+    for (index, stage) in stages.iter().enumerate() {
+        let Some(layer) = layer_of[index] else {
+            return Err(format!(
+                "the cluster plan's pull layers leave out stack '{}'",
+                stage.stack
+            ));
+        };
+        for earlier in reachable.get(&stage.stack).into_iter().flatten() {
+            let before = stages
+                .iter()
+                .position(|other| &other.stack == earlier)
+                .and_then(|position| layer_of[position]);
+            if before.is_some_and(|before| before >= layer) {
+                return Err(format!(
+                    "the cluster plan pulls stack '{}' before or beside '{earlier}', which `after:` puts first",
                     stage.stack
                 ));
             }

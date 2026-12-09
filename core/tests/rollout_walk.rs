@@ -77,6 +77,13 @@ struct Script {
     /// answer.
     cancelled: Option<mm::domain::rollout::CancelOutcome>,
     /// The commits this node was asked to plan.
+    /// While set, `RolloutStep::PullStacks` refuses any stack listed here
+    /// until every stack in `pull_requires_applied` has been applied on this
+    /// cluster's step log.
+    cannot_pull_stacks: Vec<String>,
+    /// Stack that must already appear in the shared cluster steps (applied or
+    /// rolled via `stacks`) before `cannot_pull_stacks` can be pulled.
+    pull_requires_applied: Option<String>,
     planned: Vec<(String, bool)>,
 }
 
@@ -115,7 +122,9 @@ impl RemoteTransport for Node {
             RolloutStep::Start { stack } | RolloutStep::Apply { stack } => format!(":{stack}"),
             RolloutStep::Job { stack, job } => format!(":{stack}/{job}"),
             RolloutStep::Ahead { stack } => format!(":{stack}"),
-            RolloutStep::Stacks { stacks } => format!(":{}", stacks.join("+")),
+            RolloutStep::Stacks { stacks } | RolloutStep::PullStacks { stacks } => {
+                format!(":{}", stacks.join("+"))
+            }
             _ => String::new(),
         };
         locked(&self.steps).push(format!("{}:{}{stack}", self.name, step.name()));
@@ -157,6 +166,35 @@ impl RemoteTransport for Node {
                 message: "could not pull image web:2: unauthorized".to_owned(),
             }),
             RolloutStep::Pull => Ok(RolloutAnswer::Pulled),
+            RolloutStep::PullStacks { stacks } => {
+                let blocked_by_dep = script.pull_requires_applied.as_deref().is_some_and(|dep| {
+                    stacks
+                        .iter()
+                        .any(|stack| script.cannot_pull_stacks.contains(stack))
+                        && !locked(&self.steps).iter().any(|entry| {
+                            entry.ends_with(&format!(":apply:{dep}"))
+                                || entry
+                                    .split_once(":stacks:")
+                                    .is_some_and(|(_, rolled)| rolled.split('+').any(|s| s == dep))
+                        })
+                });
+                let directly_blocked = script.cannot_pull
+                    || (script.pull_requires_applied.is_none()
+                        && stacks
+                            .iter()
+                            .any(|stack| script.cannot_pull_stacks.contains(stack)));
+                if blocked_by_dep || directly_blocked {
+                    Err(MmError::Remote {
+                        code: "MM_RUNTIME_LAUNCH",
+                        message: format!(
+                            "could not pull image for {}: connection refused",
+                            stacks.join(", ")
+                        ),
+                    })
+                } else {
+                    Ok(RolloutAnswer::Pulled)
+                }
+            }
             RolloutStep::Stacks { stacks } => Ok(RolloutAnswer::StacksRolled(
                 stacks
                     .into_iter()
@@ -550,6 +588,17 @@ impl Cluster {
         pull_first: bool,
         waves: Vec<Vec<usize>>,
     ) -> Result<String, String> {
+        self.sealed_rollout(stages, storage, pull_first, Vec::new(), waves)
+    }
+
+    fn sealed_rollout(
+        &self,
+        stages: Vec<RolloutStage>,
+        storage: Option<mm::domain::shared_storage::SealedStorage>,
+        pull_first: bool,
+        pull_layers: Vec<Vec<usize>>,
+        waves: Vec<Vec<usize>>,
+    ) -> Result<String, String> {
         let seal = ClusterPlanSeal::new(
             RemotePlanKind::Deployment,
             &scope(None),
@@ -572,6 +621,7 @@ impl Cluster {
                     ran_once: Default::default(),
                     once: Vec::new(),
                     pull_first,
+                    pull_layers,
                     waves,
                     older_nodes: Vec::new(),
                 }),
@@ -2015,5 +2065,283 @@ async fn a_skipped_before_deploy_job_reports_skipped_and_continues_the_stage() -
             .any(|line| line == "app-1: job migrate skipped (unchanged)"),
         "{said:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn pull_layers_require_pull_stacks_and_disable_global_pull_when_after_is_used() {
+    use mm::domain::rollout::{
+        BATCHED_WAVES_STEP, DAEMON_ROLLOUT_STEPS, NEWER_ROLLOUT_STEPS, NodeSteps, knows_pull_stacks,
+    };
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let v016 = NEWER_ROLLOUT_STEPS.map(str::to_owned).to_vec();
+    let mut v017 = v016.clone();
+    v017.push(BATCHED_WAVES_STEP.to_owned());
+    let v018 = DAEMON_ROLLOUT_STEPS.map(str::to_owned).to_vec();
+    assert!(!knows_pull_stacks(&[]));
+    assert!(!knows_pull_stacks(&v016));
+    assert!(!knows_pull_stacks(&v017));
+    assert!(knows_pull_stacks(&v018));
+
+    let node = |name: &str, version: &str, steps: &[String]| NodeSteps {
+        node: name.to_owned(),
+        daemon_version: version.to_owned(),
+        steps: steps.to_vec(),
+    };
+    let rollout = ClusterRollout {
+        stages: vec![
+            stage("master-images", &[&["app-1", "app-2"]]),
+            stage("beacon", &[&["app-1", "app-2"]]),
+            stage("web", &[&["app-1", "app-2"]]),
+        ],
+        ..ClusterRollout::default()
+    };
+    let mut after = BTreeMap::new();
+    after.insert(
+        "beacon".to_owned(),
+        BTreeSet::from(["master-images".to_owned()]),
+    );
+    after.insert(
+        "web".to_owned(),
+        BTreeSet::from(["master-images".to_owned()]),
+    );
+
+    // Without after:, 0.1.8 keeps global pull_first and empty pull_layers.
+    let flat = rollout.clone().for_daemons(
+        &[node("app-1", "0.1.8", &v018), node("app-2", "0.1.8", &v018)],
+        &BTreeMap::new(),
+    );
+    assert!(flat.pull_first);
+    assert!(flat.pull_layers.is_empty());
+
+    // With after: and all nodes on 0.1.8: pull_first is false and pull_layers separates layers.
+    let upgraded = rollout.clone().for_daemons(
+        &[node("app-1", "0.1.8", &v018), node("app-2", "0.1.8", &v018)],
+        &after,
+    );
+    assert!(!upgraded.pull_first);
+    assert_eq!(upgraded.pull_layers, [vec![0], vec![1, 2]]);
+    assert_eq!(upgraded.waves, [vec![0], vec![1, 2]]);
+    assert!(upgraded.older_nodes.is_empty());
+
+    // With after: and any node on 0.1.7 (lacking pull_stacks): global pull_first is disabled
+    // and pull_layers is omitted so older mmd never sees unknown fields or pulls out of order.
+    let mixed = rollout.for_daemons(
+        &[node("app-1", "0.1.8", &v018), node("app-2", "0.1.7", &v017)],
+        &after,
+    );
+    assert!(!mixed.pull_first);
+    assert!(mixed.pull_layers.is_empty());
+    assert_eq!(mixed.waves, [vec![0], vec![1, 2]]);
+    assert!(mixed.older_nodes.is_empty());
+}
+
+#[tokio::test]
+async fn pull_layers_wait_for_layer_0_before_pulling_dependent_stacks() -> TestResult {
+    // Reproduces the staging failure: master-images runs a local registry mirror,
+    // and pulling beacon/web fails with connection refused until master-images is applied.
+    let cluster = cluster()?;
+    for node in &cluster.nodes {
+        let mut script = locked(&node.script);
+        script.cannot_pull_stacks = vec!["beacon".to_owned(), "web".to_owned()];
+        script.pull_requires_applied = Some("master-images".to_owned());
+    }
+    let hash = cluster.sealed_rollout(
+        vec![
+            stage("master-images", &[&["app-1", "app-2"]]),
+            stage("beacon", &[&["app-1", "app-2"]]),
+            stage("web", &[&["app-1", "db-1"]]),
+        ],
+        None,
+        false,
+        vec![vec![0], vec![1, 2]],
+        vec![vec![0], vec![1, 2]],
+    )?;
+    let report = cluster.environment.apply_deployment(&hash, &|_| {}).await?;
+    assert!(report.succeeded(), "{report:?}");
+
+    // Layer 0 nodes pulled master-images before begin, applied it, then pulled layer 1.
+    assert_eq!(
+        cluster.steps_of("app-1"),
+        [
+            "hold",
+            "pull_stacks:master-images",
+            "begin",
+            "apply:master-images",
+            "pull_stacks:beacon+web",
+            "stacks:beacon+web",
+            "finish",
+        ]
+    );
+    assert_eq!(
+        cluster.steps_of("app-2"),
+        [
+            "hold",
+            "pull_stacks:master-images",
+            "begin",
+            "apply:master-images",
+            "pull_stacks:beacon",
+            "stacks:beacon",
+            "finish",
+        ]
+    );
+    // db-1 runs no layer 0 stacks: it skipped layer 0 pull and pulled web before its own begin.
+    assert_eq!(
+        cluster.steps_of("db-1"),
+        ["hold", "pull_stacks:web", "begin", "stacks:web", "finish",]
+    );
+
+    // Also verify when waves is empty and stages interleave layers:
+    // [a (L0), b (L1 after a), d (L0), c (L1 after d)].
+    let (no_waves, hash) = cluster_interleaved_no_waves()?;
+    let report = no_waves
+        .environment
+        .apply_deployment(&hash, &|_| {})
+        .await?;
+    assert!(report.succeeded(), "{report:?}");
+    let steps = no_waves.steps();
+    let d_applied = steps
+        .iter()
+        .position(|step| step == "app-1:apply:d")
+        .ok_or("d was not applied")?;
+    let layer1_pulled = steps
+        .iter()
+        .position(|step| step == "app-1:pull_stacks:b+c")
+        .ok_or("layer 1 was not pulled")?;
+    assert!(
+        d_applied < layer1_pulled,
+        "all layer 0 stacks must finish before layer 1 pulls: {steps:?}"
+    );
+    Ok(())
+}
+
+fn cluster_interleaved_no_waves() -> Result<(Cluster, String), Box<dyn std::error::Error>> {
+    let cluster = cluster()?;
+    for node in &cluster.nodes {
+        let mut script = locked(&node.script);
+        script.cannot_pull_stacks = vec!["c".to_owned()];
+        script.pull_requires_applied = Some("d".to_owned());
+    }
+    let hash = cluster.sealed_rollout(
+        vec![
+            stage("a", &[&["app-1"]]),
+            stage("b", &[&["app-1"]]),
+            stage("d", &[&["app-1"]]),
+            stage("c", &[&["app-1"]]),
+        ],
+        None,
+        false,
+        vec![vec![0, 2], vec![1, 3]],
+        Vec::new(),
+    )?;
+    Ok((cluster, hash))
+}
+
+#[tokio::test]
+async fn layer_pull_failures_release_on_layer_0_and_roll_back_on_layer_1() -> TestResult {
+    // Layer 0 pull failure: nothing began, locks are released, error is returned.
+    let layer0_fail = cluster()?;
+    locked(&layer0_fail.nodes[0].script).cannot_pull_stacks = vec!["master-images".to_owned()];
+    let hash = layer0_fail.sealed_rollout(
+        vec![
+            stage("master-images", &[&["app-1", "app-2"]]),
+            stage("beacon", &[&["app-1", "db-1"]]),
+        ],
+        None,
+        false,
+        vec![vec![0], vec![1]],
+        Vec::new(),
+    )?;
+    let error = layer0_fail
+        .environment
+        .apply_deployment(&hash, &|_| {})
+        .await
+        .err()
+        .ok_or("layer 0 pull failure stops before any node begins")?;
+    assert_eq!(error.code(), "MM_RUNTIME_LAUNCH");
+    for node in NODES {
+        assert!(!layer0_fail.steps_of(node).contains(&"begin".to_owned()));
+        assert!(layer0_fail.steps_of(node).contains(&"release".to_owned()));
+    }
+
+    // Layer 1 pull failure on db-1 (which never began layer 0): app-1 and app-2 roll back,
+    // db-1 is released and reported Failed + unchanged.
+    let layer1_fail = cluster()?;
+    locked(&layer1_fail.nodes[2].script).cannot_pull_stacks = vec!["beacon".to_owned()];
+    let hash = layer1_fail.sealed_rollout(
+        vec![
+            stage("master-images", &[&["app-1", "app-2"]]),
+            stage("beacon", &[&["app-1", "db-1"]]),
+        ],
+        None,
+        false,
+        vec![vec![0], vec![1]],
+        Vec::new(),
+    )?;
+    let report = layer1_fail
+        .environment
+        .apply_deployment(&hash, &|_| {})
+        .await?;
+    assert_eq!(
+        states(&report),
+        [
+            ("app-1", NodeApplyState::RolledBack),
+            ("app-2", NodeApplyState::RolledBack),
+            ("db-1", NodeApplyState::Failed),
+        ]
+    );
+    assert!(report.nodes[2].unchanged, "db-1 never began");
+    assert!(!report.nodes[2].rolled_back);
+    assert_eq!(report.nodes[2].code.as_deref(), Some("MM_RUNTIME_LAUNCH"));
+    assert!(
+        layer1_fail
+            .steps_of("app-1")
+            .contains(&"rollback".to_owned())
+    );
+    assert!(
+        layer1_fail
+            .steps_of("app-2")
+            .contains(&"rollback".to_owned())
+    );
+    assert!(layer1_fail.steps_of("db-1").contains(&"release".to_owned()));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_layer_pull_renews_the_lock_on_every_node() -> TestResult {
+    let cluster = cluster()?;
+    let hash = cluster.sealed_rollout(
+        vec![
+            stage("master-images", &[&["app-1", "app-2"]]),
+            stage("beacon", &[&["app-1", "db-1"]]),
+        ],
+        None,
+        false,
+        vec![vec![0], vec![1]],
+        Vec::new(),
+    )?;
+    {
+        let mut script = locked(&cluster.nodes[0].script);
+        script.slow = Some(("pull_stacks", Duration::from_secs(3 * 60)));
+        script.status.operations = vec![in_flight(
+            &hash,
+            "deployment (pulling stacks 'master-images')",
+        )];
+        script.at_work = true;
+    }
+    let report = cluster.environment.apply_deployment(&hash, &|_| {}).await?;
+    assert!(report.succeeded(), "{report:?}");
+    for node in NODES {
+        let holds = cluster
+            .steps_of(node)
+            .into_iter()
+            .filter(|step| step == "hold")
+            .count();
+        assert!(
+            holds >= 10,
+            "node '{node}' must receive periodic lock renewals during a slow layer pull (saw {holds})"
+        );
+    }
     Ok(())
 }

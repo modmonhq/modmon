@@ -1381,7 +1381,8 @@ prints the list either way. `--output json` prints the same facts as
 `{"target": ..., "nodes": [...], "addresses": {...}}`. Each node has `name`,
 `host`, `port`, `mesh_address`, `state`, `reachable`, `problem`,
 `mmd_version`, and `deployed`. `rollout_steps` lists the newer rollout steps
-and capabilities the node's `mmd` knows (`pull`, `stacks`, `batched_waves`); a
+and capabilities the node's `mmd` knows (`pull`, `stacks`, `batched_waves`,
+`pull_stacks`); a
 deploy uses each one only when every node lists it, and the field is left out
 for a node that lists none. `host`
 and `port` are the address this device connected to; when it is
@@ -1491,8 +1492,16 @@ nodes whose turn has not come.
 
 Then every node pulls the images it runs, all nodes at the same time, within
 `deploy.pull-timeout`. A pull that fails stops the deployment before any
-container changes. This needs every node's `mmd` to know the newer rollout
-steps, which it says when asked about itself; with a node on an older release
+container changes. When `after:` orders some stacks after others, pulling
+follows the `after:` layers instead: layer 0 pulls before any container
+changes, and each later layer pulls across the nodes that run it only after the
+earlier layers are healthy and resolved everywhere (so a stack in layer 0, such
+as a local registry or pull-through mirror, is already serving before dependent
+stacks pull). Per-layer pre-pulling needs every node's `mmd` to list
+`pull_stacks` (`0.1.8` and later); with an older `mmd` and `after:` layers,
+global pre-pulling is skipped and each stack pulls in its own turn instead.
+Global pre-pulling and shared waves need every node's `mmd` to know `pull` and
+`stacks`, which it says when asked about itself; with a node on an older release
 each node pulls stack by stack instead, and the plan names that node with a
 line such as `node 'db-1' runs mmd 0.1.2: images are pulled stack by stack and
 stacks roll out one at a time until mm target setup plan --upgrade brings it

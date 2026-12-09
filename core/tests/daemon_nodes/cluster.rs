@@ -136,6 +136,14 @@ impl Node {
     }
 
     pub(super) fn seal(&self, sections: &[(&str, &str)]) -> Result<ClusterPlanSeal, String> {
+        self.seal_with_rollout(sections, mm::domain::rollout::ClusterRollout::default())
+    }
+
+    pub(super) fn seal_with_rollout(
+        &self,
+        sections: &[(&str, &str)],
+        rollout: mm::domain::rollout::ClusterRollout,
+    ) -> Result<ClusterPlanSeal, String> {
         ClusterPlanSeal::new(
             RemotePlanKind::Deployment,
             &scope(None),
@@ -148,7 +156,7 @@ impl Node {
                 })
                 .collect(),
             Vec::new(),
-            (None, Some(mm::domain::rollout::ClusterRollout::default())),
+            (None, Some(rollout)),
         )
     }
 }

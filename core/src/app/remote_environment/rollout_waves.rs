@@ -6,29 +6,84 @@ use super::*;
 use crate::domain::rollout::STACKS_AT_ONCE;
 
 impl Walk<'_> {
-    /// Every wave in order; returns where the rollout stopped, if it did.
-    pub(super) async fn waves(&mut self) -> Option<Fault> {
+    /// Every stage in order, wave by wave, or layer by layer when images are
+    /// pulled per `after:` layer; returns where the rollout stopped, if it did.
+    pub(super) async fn walk_stages(&mut self) -> Option<Fault> {
         let rollout = self.rollout;
-        for wave in &rollout.waves {
-            let stages = wave
-                .iter()
-                .filter_map(|index| rollout.stages.get(*index))
-                .collect::<Vec<_>>();
-            let names = stages
-                .iter()
-                .map(|stage| stage.stack.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            let _phase = crate::app::timing::phase_of("rollout.wave", &names);
-            let fault = match stages.as_slice() {
-                [stage] => self.stage(stage).await,
-                _ => self.shared_wave(&stages).await,
-            };
-            if fault.is_some() {
-                return fault;
+        if !rollout.pull_layers.is_empty() {
+            return self.layered().await;
+        }
+        if !rollout.waves.is_empty() {
+            return self.waves().await;
+        }
+        for stage in &rollout.stages {
+            if let Some(fault) = self.stage(stage).await {
+                return Some(fault);
             }
         }
         None
+    }
+
+    /// Every `after:` layer in order: layer 0 was pulled before the walk
+    /// began; each later layer pulls its images across the nodes that run it
+    /// once the earlier layers are healthy, then rolls out its waves or stages.
+    async fn layered(&mut self) -> Option<Fault> {
+        let rollout = self.rollout;
+        for (layer_index, layer) in rollout.pull_layers.iter().enumerate() {
+            if layer_index > 0
+                && let Some(fault) = self.pull_layer(layer).await
+            {
+                return Some(fault);
+            }
+            if !rollout.waves.is_empty() {
+                for wave in &rollout.waves {
+                    if !wave.iter().all(|index| layer.contains(index)) {
+                        continue;
+                    }
+                    if let Some(fault) = self.wave(wave).await {
+                        return Some(fault);
+                    }
+                }
+            } else {
+                for &index in layer {
+                    let Some(stage) = rollout.stages.get(index) else {
+                        continue;
+                    };
+                    if let Some(fault) = self.stage(stage).await {
+                        return Some(fault);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Every wave in order; returns where the rollout stopped, if it did.
+    async fn waves(&mut self) -> Option<Fault> {
+        for wave in &self.rollout.waves {
+            if let Some(fault) = self.wave(wave).await {
+                return Some(fault);
+            }
+        }
+        None
+    }
+
+    /// One wave: a single stage on its own, or several stages side by side.
+    async fn wave(&mut self, wave: &[usize]) -> Option<Fault> {
+        let stages = wave
+            .iter()
+            .filter_map(|index| self.rollout.stages.get(*index))
+            .collect::<Vec<_>>();
+        let names = stages
+            .iter()
+            .map(|stage| stage.stack.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _phase = crate::app::timing::phase_of("rollout.wave", &names);
+        match stages.as_slice() {
+            [stage] => self.stage(stage).await,
+            _ => self.shared_wave(&stages).await,
+        }
     }
 
     /// The stages of one wave, batch by batch: within each batch, every node

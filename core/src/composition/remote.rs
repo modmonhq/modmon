@@ -555,11 +555,12 @@ impl crate::app::ports::RemoteUseCases for DaemonUseCaseAdapter {
         &self,
         context: &crate::app::ports::RemoteRequestContext,
         plan: &crate::domain::deployment::DeploymentPlan,
+        stacks: Option<&[String]>,
     ) -> Result<(), MmError> {
         let selection = self.selection(context)?;
         self.deployment(&selection, None)
             .await?
-            .pull_planned(&selection, plan)
+            .pull_planned(&selection, plan, stacks)
             .await
     }
 

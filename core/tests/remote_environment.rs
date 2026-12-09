@@ -278,7 +278,7 @@ impl RemoteTransport for FakeNode {
             },
             RolloutStep::Release => RolloutAnswer::Released,
             RolloutStep::Stacks { .. } => RolloutAnswer::StacksRolled(Vec::new()),
-            RolloutStep::Pull => RolloutAnswer::Pulled,
+            RolloutStep::Pull | RolloutStep::PullStacks { .. } => RolloutAnswer::Pulled,
             RolloutStep::Rollback => RolloutAnswer::RolledBack,
             RolloutStep::Begin => {
                 if self.fail_apply.load(Ordering::SeqCst) {
@@ -1958,5 +1958,49 @@ async fn the_review_shows_hardening_config_files_and_the_pushed_bundle() -> Test
             "{line:?} is not in {host:#?}"
         );
     }
+
+    // Cluster plan with per-layer image pulls names the pull layers in order.
+    let mut layered = plan;
+    layered.rollout = Some(mm::domain::rollout::ClusterRollout {
+        convergence_timeout_seconds: 600,
+        stages: vec![
+            mm::domain::rollout::RolloutStage {
+                stack: "master-images".to_owned(),
+                batches: vec![names(&["app-1", "app-2"])],
+                start_first: Vec::new(),
+                pause_on_failure: Vec::new(),
+                jobs: Vec::new(),
+                ahead: Vec::new(),
+            },
+            mm::domain::rollout::RolloutStage {
+                stack: "beacon".to_owned(),
+                batches: vec![names(&["app-1", "app-2"])],
+                start_first: Vec::new(),
+                pause_on_failure: Vec::new(),
+                jobs: Vec::new(),
+                ahead: Vec::new(),
+            },
+            mm::domain::rollout::RolloutStage {
+                stack: "web".to_owned(),
+                batches: vec![names(&["app-1", "app-2"])],
+                start_first: Vec::new(),
+                pause_on_failure: Vec::new(),
+                jobs: Vec::new(),
+                ahead: Vec::new(),
+            },
+        ],
+        pull_first: false,
+        pull_layers: vec![vec![0], vec![1, 2]],
+        ..mm::domain::rollout::ClusterRollout::default()
+    });
+    let layered_lines = mm::presentation::output::remote_plan_lines(&layered, true);
+    assert!(
+        layered_lines.iter().any(|line| {
+            line.contains(
+                "images are pulled by `after:` layer before each layer rolls out: master-images; then beacon, web",
+            )
+        }),
+        "{layered_lines:#?}"
+    );
     Ok(())
 }

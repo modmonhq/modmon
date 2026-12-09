@@ -8,25 +8,58 @@ use super::*;
 const STACKS_AT_ONCE: usize = 2;
 
 impl DeploymentService {
-    /// Pulls the images every stack of `plan`, this node's reviewed part
-    /// of a rollout, runs and the node lacks, each stack within the plan's
-    /// `deploy.pull-timeout`. No container changes.
+    /// Pulls the images of `stacks` (or every stack when `None`) of `plan`,
+    /// this node's reviewed part of a rollout, that the node lacks, each stack
+    /// within the plan's `deploy.pull-timeout`. No container changes.
     pub async fn pull_planned(
         &self,
         selection: &WorkspaceSelection,
         plan: &DeploymentPlan,
+        stacks: Option<&[String]>,
     ) -> Result<(), MmError> {
         let (_, _, target) = self.selected_target(selection)?;
         validate_target(plan, &target)?;
-        if plan.stacks.is_empty() {
+        let selected = match stacks {
+            None => plan.stacks.iter().collect::<Vec<_>>(),
+            Some(requested) => {
+                let mut found = Vec::with_capacity(requested.len());
+                for name in requested {
+                    let stack = plan
+                        .stacks
+                        .iter()
+                        .find(|stack| stack.stack == *name)
+                        .ok_or_else(|| MmError::State {
+                            message: format!(
+                                "plan {} has no stack '{name}' on this host",
+                                plan.plan_hash
+                            ),
+                        })?;
+                    if !found
+                        .iter()
+                        .any(|existing: &&DeploymentStackPlan| existing.stack == stack.stack)
+                    {
+                        found.push(stack);
+                    }
+                }
+                found
+            }
+        };
+        if selected.is_empty() {
             return Ok(());
         }
-        let mut environment = self
-            .prepare_environment(selection, plan, OperationId::new())
-            .await?;
-        let targets = plan
-            .stacks
-            .iter()
+        let running = self.running_rollout(selection, &plan.plan_hash)?;
+        let mut environment = match &running {
+            Some(running) => {
+                self.prepare_rollout_environment(selection, &running.plan, running.operation_id)
+                    .await?
+            }
+            None => {
+                self.prepare_environment(selection, plan, OperationId::new())
+                    .await?
+            }
+        };
+        let targets = selected
+            .into_iter()
             .map(|stack| stack_runtime_target(plan, &target, stack, environment.bundle(), false))
             .collect::<Vec<_>>();
         let mut pulling = Vec::with_capacity(targets.len());

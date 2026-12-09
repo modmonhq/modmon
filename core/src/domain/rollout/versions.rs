@@ -10,9 +10,14 @@ pub const NEWER_ROLLOUT_STEPS: [&str; 2] = ["pull", "stacks"];
 /// multi-batch shared waves (`0.1.7` and later).
 pub const BATCHED_WAVES_STEP: &str = "batched_waves";
 
+/// The capability a node lists when it accepts `RolloutStep::PullStacks`
+/// and per-layer `ClusterRollout::pull_layers` (`0.1.8` and later).
+pub const PULL_STACKS_STEP: &str = "pull_stacks";
+
 /// Every rollout capability this `mmd` release lists in
 /// `NodeFacts::rollout_steps`.
-pub const DAEMON_ROLLOUT_STEPS: [&str; 3] = ["pull", "stacks", BATCHED_WAVES_STEP];
+pub const DAEMON_ROLLOUT_STEPS: [&str; 4] =
+    ["pull", "stacks", BATCHED_WAVES_STEP, PULL_STACKS_STEP];
 
 /// Whether a node that lists `steps` knows every newer step (`pull` and
 /// `stacks`).
@@ -27,6 +32,13 @@ pub fn knows_newer_steps(steps: &[String]) -> bool {
 #[must_use]
 pub fn knows_batched_waves(steps: &[String]) -> bool {
     knows_newer_steps(steps) && steps.iter().any(|step| step == BATCHED_WAVES_STEP)
+}
+
+/// Whether a node that lists `steps` also accepts pulling a subset of its
+/// stacks per `after:` dependency layer (`RolloutStep::PullStacks`).
+#[must_use]
+pub fn knows_pull_stacks(steps: &[String]) -> bool {
+    knows_newer_steps(steps) && steps.iter().any(|step| step == PULL_STACKS_STEP)
 }
 
 /// What a node says about its rollout steps, as the client plans with it.

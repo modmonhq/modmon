@@ -38,6 +38,10 @@ pub enum RolloutStep {
     /// is replaced. No container changes. Sent only to hosts whose `mmd`
     /// knows it (`ClusterRollout::pull_first`).
     Pull,
+    /// Pulls the images of `stacks` on this host, before that `after:` layer
+    /// rolls out. No container changes. Sent only to hosts whose `mmd`
+    /// advertises `pull_stacks` (`ClusterRollout::pull_layers`).
+    PullStacks { stacks: Vec<String> },
     /// Claims the host's section of the plan and prepares it: access,
     /// network addresses, networks, and volumes. No container changes.
     Begin,
@@ -78,6 +82,7 @@ impl RolloutStep {
             Self::Networks => "networks",
             Self::Storage => "storage",
             Self::Pull => "pull",
+            Self::PullStacks { .. } => "pull_stacks",
             Self::Begin => "begin",
             Self::Start { .. } => "start",
             Self::Apply { .. } => "apply",

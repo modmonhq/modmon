@@ -21,6 +21,31 @@ fn short(hash: &str) -> &str {
     hash.get(..12).unwrap_or(hash)
 }
 
+fn pull_plan_line(rollout: &crate::domain::rollout::ClusterRollout) -> Option<String> {
+    if rollout.pull_first {
+        return Some("every node pulls the images it runs before any node is replaced".to_owned());
+    }
+    if rollout.pull_layers.is_empty() {
+        return None;
+    }
+    let layers = rollout
+        .pull_layers
+        .iter()
+        .map(|layer| {
+            layer
+                .iter()
+                .filter_map(|index| rollout.stages.get(*index))
+                .map(|stage| stage.stack.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .collect::<Vec<_>>()
+        .join("; then ");
+    Some(format!(
+        "images are pulled by `after:` layer before each layer rolls out: {layers}"
+    ))
+}
+
 /// The header lines of a cluster plan that say in which order the nodes
 /// are replaced, how long each may take, and what happens on failure.
 pub(crate) fn plan_lines(plan: &ClusterDeploymentPlan) -> Vec<String> {
@@ -54,10 +79,8 @@ pub(crate) fn plan_lines(plan: &ClusterDeploymentPlan) -> Vec<String> {
                 stacks.join(", ")
             ));
         }
-        if rollout.pull_first {
-            lines.push(format!(
-                "{label}every node pulls the images it runs before any node is replaced"
-            ));
+        if let Some(pull_line) = pull_plan_line(rollout) {
+            lines.push(format!("{label}{pull_line}"));
         }
         for (node, version) in &rollout.older_nodes {
             let runs = if version.is_empty() {
