@@ -6,6 +6,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-09
+
+Remote protocol: 1. Every change in this release is additive: `mm` 0.1.7
+works with hosts on 0.1.2 through 0.1.6, and hosts on 0.1.7 keep serving
+`mm` 0.1.2 through 0.1.6. Host-side deployment improvements (Podman
+unchanged-stack detection, gzip push bundle extraction, multi-batch shared
+rollout waves, and `skip-when-unchanged` jobs) activate automatically once
+hosts are upgraded to `mmd` 0.1.7.
+
+### Added
+
+- Optional BuildKit `cache-from` and `cache-to` directives on module `build:`
+  blocks for external layer caching across CI and local builds (#134).
+- Opt-in `skip-when-unchanged: true` on `before-deploy` jobs to skip launching
+  the job container on hosts whose stack is unchanged (#136). Hosts need `mmd`
+  0.1.7.
+
+### Changed
+
+- `mm build` now builds independent modules concurrently in topological waves
+  (up to four units at once), deduplicating identical build fingerprints within
+  each wave (#134).
+- `delivery: push` now gzip-compresses commit bundles when the host advertises
+  gzip support, with streaming size-bounded extraction on `mmd` (#135). Hosts
+  need `mmd` 0.1.7.
+- Rolling deployments overlap multi-batch rollout waves across stacks in the
+  same `after:` layer when they share identical host batches (#136). Hosts need
+  `mmd` 0.1.7.
+- Updated `serde`, `serde_core`, and `serde_derive` to 1.0.230 to replace
+  yanked 1.0.229 (#138).
+
+### Fixed
+
+- Podman hosts now detect unchanged stacks during deployments and skip
+  re-applying them, matching Docker hosts (#133). Hosts need `mmd` 0.1.7.
+
 ## [0.1.6] - 2026-12-07
 
 Remote protocol: 1. Every change in this release is additive: `mm` 0.1.6
