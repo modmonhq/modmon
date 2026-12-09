@@ -4,37 +4,62 @@
 use futures_util::future::join_all;
 
 use super::{RemoteEnvironment, RemoteNode};
-use crate::domain::remote::NodeDeploymentPlan;
+use crate::domain::remote::{NodeDeploymentPlan, NodeFacts};
 use crate::domain::rollout::{ClusterRollout, NodeRolloutInput, NodeSteps};
 
 impl RemoteEnvironment {
-    /// The rollout steps each node of `selected` knows, as its `mmd` says.
-    /// A node that does not answer knows none of the newer ones.
-    pub(super) async fn rollout_steps(&self, selected: &[&RemoteNode]) -> Vec<NodeSteps> {
-        if !self.is_cluster() {
-            return Vec::new();
-        }
+    /// What each selected host's `mmd` says about itself, all at once. A host
+    /// that does not answer yields `None`.
+    pub(super) async fn node_facts(&self, selected: &[&RemoteNode]) -> Vec<Option<NodeFacts>> {
         join_all(selected.iter().map(|node| async move {
-            let facts = match node.connect() {
+            match node.connect() {
                 Ok(transport) => match transport.node(node.scope.clone()).await {
                     Ok(facts) => Some(facts),
                     Err(error) => {
-                        tracing::debug!(%error, "a node did not say which rollout steps it knows");
+                        tracing::debug!(%error, "a node did not answer its node facts");
                         None
                     }
                 },
                 Err(_) => None,
-            };
-            NodeSteps {
+            }
+        }))
+        .await
+    }
+
+    /// The rollout steps each node of `selected` knows, from `facts` already
+    /// read or by asking each node when `facts` is `None`. A node that does
+    /// not answer knows none of the newer ones.
+    pub(super) async fn rollout_steps(
+        &self,
+        selected: &[&RemoteNode],
+        facts: Option<&[Option<NodeFacts>]>,
+    ) -> Vec<NodeSteps> {
+        if !self.is_cluster() {
+            return Vec::new();
+        }
+        let asked;
+        let facts = match facts {
+            Some(facts) => facts,
+            None => {
+                asked = self.node_facts(selected).await;
+                &asked
+            }
+        };
+        selected
+            .iter()
+            .zip(facts)
+            .map(|(node, facts)| NodeSteps {
                 node: self.name_of(node).to_owned(),
                 daemon_version: facts
                     .as_ref()
                     .map(|facts| facts.daemon_version.clone())
                     .unwrap_or_default(),
-                steps: facts.map(|facts| facts.rollout_steps).unwrap_or_default(),
-            }
-        }))
-        .await
+                steps: facts
+                    .as_ref()
+                    .map(|facts| facts.rollout_steps.clone())
+                    .unwrap_or_default(),
+            })
+            .collect()
     }
 }
 

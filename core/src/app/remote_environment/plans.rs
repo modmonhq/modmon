@@ -18,8 +18,8 @@ use crate::domain::release_facts::ReleaseRequest;
 use crate::domain::remote::{
     ClusterAccessPlan, ClusterApplyReport, ClusterDeploymentPlan, ClusterPlanSeal,
     ClusterPlanSection, NodeAccessPlan, NodeApplyOutcome, NodeApplyState, NodeDeploymentPlan,
-    RemotePlanBinding, RemotePlanKind, SealCarried, UnfinishedRollout, check_moves_are_planned,
-    service_moves,
+    NodeFacts, RemotePlanBinding, RemotePlanKind, SealCarried, UnfinishedRollout,
+    check_moves_are_planned, service_moves,
 };
 use crate::domain::rollout::{ClusterRollout, ProgressStep, RolloutProgress};
 use crate::domain::shared_storage::{ClusterStoragePlan, SealedStorage};
@@ -77,8 +77,16 @@ impl RemoteEnvironment {
         );
         progress.report(ProgressEvent::started(reporting::PLAN, planning));
         self.report_left_out(reporting::PLAN, &skipped, progress);
+        let delivered_facts = delivered
+            .as_ref()
+            .map(|delivered| delivered.facts.as_slice());
         let sections = self
-            .plan_sections((commit, receipt, release), (&selected, &skipped), progress)
+            .plan_sections(
+                (commit, receipt, release),
+                (&selected, &skipped),
+                delivered_facts,
+                progress,
+            )
             .await;
         progress.report(ProgressEvent::finished(
             reporting::PLAN,
@@ -170,6 +178,7 @@ impl RemoteEnvironment {
         &self,
         (commit, receipt, release): (&str, Option<&BuildReceipt>, &ReleaseRequest),
         (selected, skipped): (&[&RemoteNode], &[String]),
+        facts: Option<&[Option<NodeFacts>]>,
         progress: &dyn ProgressReporter,
     ) -> Result<PlannedSections, MmError> {
         // What every node stored for the cluster's networks is asked for
@@ -194,7 +203,7 @@ impl RemoteEnvironment {
             ),
             self.stored_networks(),
             self.check_pinned_hosts(selected),
-            self.rollout_steps(selected)
+            self.rollout_steps(selected, facts)
         );
         let plans = self.all_or_explain(selected, answers)?;
         pinned?;

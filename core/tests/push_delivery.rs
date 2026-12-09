@@ -6,7 +6,7 @@
 mod daemon_host;
 mod temp_dirs;
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -16,7 +16,7 @@ use mm::adapters::remote::{
     DeliveryScope, GitCommitBundles, ProjectRepositories, RootAccessSyncRequest,
 };
 use mm::app::ports::PreparedBundle;
-use mm::domain::delivery::{BundleOffer, Delivered};
+use mm::domain::delivery::{BundleEncoding, BundleOffer, Delivered, GZIP_BUNDLE_ENCODING};
 use mm::domain::remote::{ClientFrame, PROTOCOL_VERSION, RemoteMethod, RemoteResult, ServerFrame};
 
 fn git(directory: &Path, arguments: &[&str]) -> TestResult<String> {
@@ -1104,5 +1104,232 @@ async fn the_server_frames_of_a_delivery_are_one_start_and_one_answer() -> TestR
         client.next(PROMPT).await?,
         ServerFrame::Result { result, .. } if matches!(*result, RemoteResult::Delivered(_))
     ));
+    Ok(())
+}
+
+fn gzip_compress(bytes: &[u8]) -> TestResult<Vec<u8>> {
+    let mut encoder = flate2::GzBuilder::new().write(Vec::new(), flate2::Compression::best());
+    encoder.write_all(bytes)?;
+    Ok(encoder.finish()?)
+}
+
+#[test]
+fn a_gzip_bundle_is_smaller_deterministic_and_unpacked_identically() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temporary = temp_dirs::tempdir()?;
+    let (work, _) = repository(temporary.path())?;
+    git(&work, &["checkout", "--quiet", "--", "compose.yaml"])?;
+    // Repetitive JSON compresses well so the wire size drop is unambiguous.
+    let large_json = "{\"service\":\"web\",\"replicas\":2,\"env\":\"production\"}\n".repeat(1_024);
+    std::fs::write(work.join("deploy/config.json"), &large_json)?;
+    git(&work, &["add", "deploy/config.json"])?;
+    git(&work, &["commit", "--quiet", "-m", "add config"])?;
+    let commit = git(&work, &["rev-parse", "HEAD"])?;
+
+    let bundles = GitCommitBundles::new(work);
+    let plain = bundles.build(&commit)?;
+    let gzip = bundles.build_encoded(&commit, BundleEncoding::Gzip)?;
+    let gzip_again = bundles.build_encoded(&commit, BundleEncoding::Gzip)?;
+
+    let plain_bytes = bundle_bytes(&plain)?;
+    let gzip_bytes = bundle_bytes(&gzip)?;
+    assert!(
+        gzip_bytes.starts_with(&[0x1f, 0x8b]),
+        "gzip bundle starts with RFC 1952 magic bytes"
+    );
+    assert!(
+        gzip_bytes.len() < plain_bytes.len() / 2,
+        "gzip bundle ({} B) should be much smaller than plain tar ({} B)",
+        gzip_bytes.len(),
+        plain_bytes.len()
+    );
+    assert_eq!(gzip.offer, gzip_again.offer);
+    assert_eq!(gzip_bytes, bundle_bytes(&gzip_again)?);
+
+    let offered = gzip.offer.bundle.as_ref().ok_or("no gzip bundle offered")?;
+    assert_eq!(offered.bytes, gzip_bytes.len() as u64);
+    assert_eq!(offered.hash, blake3::hash(&gzip_bytes).to_hex().to_string());
+
+    let store = repositories(temporary.path());
+    let delivered = receive(&store, &gzip.offer, &gzip_bytes)?;
+    assert!(delivered.received);
+    assert_eq!(delivered.bundle_hash, offered.hash);
+    assert_eq!(delivered.bytes, gzip_bytes.len() as u64);
+    assert_eq!(delivered.files, gzip.files);
+
+    let checkout = store.checkout_path(project(), "production", &commit);
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("deploy/config.json"))?,
+        large_json
+    );
+    assert_eq!(
+        std::fs::read_link(checkout.join("deploy/current.conf"))?,
+        PathBuf::from("nginx/site.conf")
+    );
+    let mode = std::fs::metadata(checkout.join("deploy/start.sh"))?
+        .permissions()
+        .mode();
+    assert_ne!(mode & 0o100, 0, "an executable stays executable");
+    assert_eq!(
+        std::fs::read_to_string(checkout.join(".mm-commit"))?.trim(),
+        commit
+    );
+    Ok(())
+}
+
+#[test]
+fn a_gzip_bomb_and_corrupt_gzip_stream_are_refused_without_keeping_anything() -> TestResult {
+    let temporary = temp_dirs::tempdir()?;
+    let (work, commit) = repository(temporary.path())?;
+    let bundles = GitCommitBundles::new(work);
+    let plain = bundles.build(&commit)?;
+    let plain_bytes = bundle_bytes(&plain)?;
+    let store = repositories(temporary.path()).with_bundle_limit(64 * 1024);
+
+    // 1. Single-file gzip bomb: 2 MiB of zeros in a tar, compressed far under the 64 KiB wire cap.
+    let mut single_tar = tar::Builder::new(Vec::new());
+    let zeros = vec![0_u8; 2 * 1024 * 1024];
+    let mut header = tar::Header::new_gnu();
+    header.set_size(zeros.len() as u64);
+    header.set_mode(0o644);
+    single_tar.append_data(&mut header, "bomb.bin", zeros.as_slice())?;
+    let single_bomb = gzip_compress(&single_tar.into_inner()?)?;
+    assert!(
+        single_bomb.len() < 8 * 1024,
+        "wire size ({}) stays small",
+        single_bomb.len()
+    );
+    let refused = refusal(receive(
+        &store,
+        &offer_for(&plain.offer, &single_bomb),
+        &single_bomb,
+    ));
+    assert!(refused.contains("exceeds the 64 KiB limit"), "{refused}");
+    assert!(!kept_anything(temporary.path()));
+
+    // 2. Multi-file gzip bomb: each file is under 64 KiB, but together they exceed the limit.
+    let mut multi_tar = tar::Builder::new(Vec::new());
+    let chunk = vec![0_u8; 16 * 1024];
+    for index in 0..10 {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(chunk.len() as u64);
+        header.set_mode(0o644);
+        multi_tar.append_data(&mut header, format!("part-{index}.bin"), chunk.as_slice())?;
+    }
+    let multi_bomb = gzip_compress(&multi_tar.into_inner()?)?;
+    assert!(multi_bomb.len() < 8 * 1024);
+    let refused = refusal(receive(
+        &store,
+        &offer_for(&plain.offer, &multi_bomb),
+        &multi_bomb,
+    ));
+    assert!(refused.contains("exceeds the 64 KiB limit"), "{refused}");
+    assert!(!kept_anything(temporary.path()));
+
+    // 3. Trailing gzip bomb hidden after a valid tar end-of-archive marker.
+    let mut with_tail = plain_bytes;
+    with_tail.extend(std::iter::repeat_n(0_u8, 256 * 1024));
+    let trailing_bomb = gzip_compress(&with_tail)?;
+    assert!(trailing_bomb.len() < 8 * 1024);
+    let refused = refusal(receive(
+        &store,
+        &offer_for(&plain.offer, &trailing_bomb),
+        &trailing_bomb,
+    ));
+    assert!(refused.contains("exceeds the 64 KiB limit"), "{refused}");
+    assert!(!kept_anything(temporary.path()));
+
+    // 4. Truncated gzip stream (missing CRC32/ISIZE trailer).
+    let valid_gzip = bundles.build_encoded(&commit, BundleEncoding::Gzip)?;
+    let valid_gzip_bytes = bundle_bytes(&valid_gzip)?;
+    let truncated = valid_gzip_bytes[..valid_gzip_bytes.len().saturating_sub(8)].to_vec();
+    let refused = refusal(receive(
+        &store,
+        &offer_for(&valid_gzip.offer, &truncated),
+        &truncated,
+    ));
+    assert!(refused.contains("was refused"), "{refused}");
+    assert!(!kept_anything(temporary.path()));
+
+    // A legitimate gzip bundle is still accepted afterwards.
+    assert!(receive(&store, &valid_gzip.offer, &valid_gzip_bytes)?.received);
+    Ok(())
+}
+
+#[tokio::test]
+async fn daemon_advertises_gzip_and_accepts_both_gzip_and_plain_bundles() -> TestResult {
+    let host = Host::with_alice().await?;
+    push_policy(&host, None)?;
+
+    let facts = match host
+        .ask(ALICE, RemoteMethod::Node)
+        .await?
+        .result(PROMPT)
+        .await?
+    {
+        RemoteResult::Node(facts) => *facts,
+        other => return Err(format!("unexpected node result: {other:?}").into()),
+    };
+    assert!(
+        facts
+            .bundle_encodings
+            .iter()
+            .any(|encoding| encoding == GZIP_BUNDLE_ENCODING),
+        "node facts should advertise gzip: {:?}",
+        facts.bundle_encodings
+    );
+
+    // Deliver a gzipped bundle over the remote protocol, plan, and apply.
+    let mut gzip = GitCommitBundles::new(host.temporary.path().join("origin-work"))
+        .build_encoded(&host.commit, BundleEncoding::Gzip)?;
+    gzip.offer.branches = vec!["main".to_owned()];
+    let gzip_bytes = bundle_bytes(&gzip)?;
+    let offered = gzip.offer.bundle.clone().ok_or("no gzip bundle")?;
+
+    let delivered = deliver(&host, ALICE, &gzip.offer, &gzip_bytes).await?;
+    assert!(delivered.received);
+    assert_eq!(delivered.bundle_hash, offered.hash);
+    assert_eq!(delivered.bytes, gzip_bytes.len() as u64);
+
+    let planned = plan(&host, ALICE).await?;
+    assert_eq!(
+        planned.binding.bundle_hash.as_deref(),
+        Some(offered.hash.as_str())
+    );
+    let apply = RemoteMethod::ApplyDeployment {
+        remote_plan_hash: planned.binding.plan_hash,
+    };
+    assert!(matches!(
+        host.ask(ALICE, apply).await?.result(PROMPT).await?,
+        RemoteResult::DeploymentApplied(_)
+    ));
+    assert_eq!(host.deployed_commit()?, host.commit);
+
+    // Offering the same gzipped bundle again skips the upload.
+    let again = deliver(&host, ALICE, &gzip.offer, &[]).await?;
+    assert!(!again.received);
+
+    // `mmd access sync --bundle-stdin` also accepts a gzip-compressed bundle.
+    let fresh = Host::new()?;
+    push_policy(&fresh, None)?;
+    let mut root_gzip = GitCommitBundles::new(fresh.temporary.path().join("origin-work"))
+        .build_encoded(&fresh.commit, BundleEncoding::Gzip)?;
+    root_gzip.offer.branches = vec!["main".to_owned()];
+    let root_bytes = bundle_bytes(&root_gzip)?;
+    let mut text = serde_json::to_string(&root_gzip.offer)?;
+    text.push('\n');
+    for piece in root_bytes.chunks(57 * 1024) {
+        text.push_str(&base64::engine::general_purpose::STANDARD.encode(piece));
+        text.push('\n');
+    }
+    let daemon = Arc::clone(&fresh.daemon);
+    let delivered_root = fresh
+        .on_daemon(
+            async move { daemon.deliver_as_root(project(), "production", &mut text.as_bytes()) },
+        )
+        .await??;
+    assert!(delivered_root.received);
+    assert_eq!(delivered_root.bytes, root_bytes.len() as u64);
     Ok(())
 }

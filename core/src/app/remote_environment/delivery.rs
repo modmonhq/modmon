@@ -12,9 +12,9 @@ use std::sync::Arc;
 
 use super::{RemoteEnvironment, RemoteNode, reporting};
 use crate::app::ports::{CommitBundles, ProgressReporter, progress_step};
-use crate::domain::delivery::{Delivered, PlanBundle};
+use crate::domain::delivery::{BundleEncoding, Delivered, PlanBundle, supports_gzip_bundles};
 use crate::domain::error::MmError;
-use crate::domain::remote::RemotePlanBinding;
+use crate::domain::remote::{NodeFacts, RemotePlanBinding};
 
 /// What builds the bundles of a target whose hosts fetch nothing.
 #[derive(Clone)]
@@ -30,6 +30,9 @@ impl std::fmt::Debug for PushedCommits {
 pub(super) struct Deliveries {
     nodes: Vec<Delivered>,
     pub(super) plan: PlanBundle,
+    /// Node facts already queried to negotiate bundle encoding, reused by
+    /// planning so each host is not asked twice.
+    pub(super) facts: Vec<Option<NodeFacts>>,
 }
 
 impl Deliveries {
@@ -116,7 +119,9 @@ impl RemoteEnvironment {
         let Some(PushedCommits(bundles)) = &self.pushed else {
             return Ok(None);
         };
-        let prepared = bundles.bundle(commit).await?;
+        let facts = self.node_facts(selected).await;
+        let encoding = bundle_encoding(&facts);
+        let prepared = bundles.bundle_encoded(commit, encoding).await?;
         let answers = self
             .ask_all(
                 (reporting::DELIVER, "sending the commit's files"),
@@ -147,6 +152,21 @@ impl RemoteEnvironment {
                 .map(|(node, _)| self.name_of(node).to_owned())
                 .collect(),
         };
-        Ok(Some(Deliveries { nodes, plan }))
+        Ok(Some(Deliveries { nodes, plan, facts }))
+    }
+}
+
+/// Sends a gzip-compressed bundle only when every selected host advertises
+/// gzip support; any host that does not gets an uncompressed tar archive.
+fn bundle_encoding(facts: &[Option<NodeFacts>]) -> BundleEncoding {
+    let every_gzip = !facts.is_empty()
+        && facts.iter().all(|node| {
+            node.as_ref()
+                .is_some_and(|facts| supports_gzip_bundles(&facts.bundle_encodings))
+        });
+    if every_gzip {
+        BundleEncoding::Gzip
+    } else {
+        BundleEncoding::Plain
     }
 }

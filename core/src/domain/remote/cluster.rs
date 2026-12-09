@@ -544,6 +544,10 @@ pub struct NodeFacts {
     /// (`domain::rollout::NEWER_ROLLOUT_STEPS`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rollout_steps: Vec<String>,
+    /// The compressed push bundle encodings the node's `mmd` unpacks
+    /// (`domain::delivery::SUPPORTED_BUNDLE_ENCODINGS`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bundle_encodings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
