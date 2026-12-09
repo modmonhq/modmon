@@ -67,6 +67,8 @@ pub(super) struct StoppedSteps {
     pub(super) slow_take_back: AtomicBool,
     /// While set, a rollback takes its time.
     pub(super) slow_rollback: AtomicBool,
+    /// The stack filters passed to `pull_planned`, in order (`None` = all stacks).
+    pub(super) pulls: std::sync::Mutex<Vec<Option<Vec<String>>>>,
 }
 
 impl StoppedSteps {
@@ -74,6 +76,13 @@ impl StoppedSteps {
         self.taken_back
             .lock()
             .map(|taken| taken.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn pulls(&self) -> Vec<Option<Vec<String>>> {
+        self.pulls
+            .lock()
+            .map(|pulls| pulls.clone())
             .unwrap_or_default()
     }
 
@@ -215,6 +224,18 @@ impl RemoteUseCases for FakeUseCases {
             stack: "app".to_owned(),
             service: "worker".to_owned(),
         }])
+    }
+
+    async fn pull_planned(
+        &self,
+        _context: &RemoteRequestContext,
+        _plan: &DeploymentPlan,
+        stacks: Option<&[String]>,
+    ) -> Result<(), MmError> {
+        if let Ok(mut pulls) = self.stopped.pulls.lock() {
+            pulls.push(stacks.map(|stacks| stacks.to_vec()));
+        }
+        Ok(())
     }
 
     async fn begin_rollout(

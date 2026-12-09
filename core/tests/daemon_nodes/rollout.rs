@@ -726,3 +726,93 @@ fn a_held_plan_is_judged_by_the_moment_its_node_took_the_hold() -> TestResult {
     assert_eq!(held("held")?.reviewed_at(800_000), 800_000);
     Ok(())
 }
+
+#[tokio::test]
+async fn pull_stacks_works_before_and_after_begin_and_seal_validates_pull_layers() -> TestResult {
+    let node = Node::named(Some(NODE))?;
+    let hash = node.sealed(8_000).await?;
+
+    // Hold -> PullStacks (Held state, layer 0) -> Begin -> PullStacks (Running state, layer 1).
+    assert_eq!(
+        answer(
+            node.call(8_010, Some(NODE), step(&hash, RolloutStep::Hold))
+                .await?
+        )?,
+        RolloutAnswer::Held
+    );
+    assert_eq!(
+        answer(
+            node.call(
+                8_020,
+                Some(NODE),
+                step(
+                    &hash,
+                    RolloutStep::PullStacks {
+                        stacks: vec!["master-images".to_owned()],
+                    }
+                )
+            )
+            .await?
+        )?,
+        RolloutAnswer::Pulled
+    );
+    assert_eq!(
+        answer(
+            node.call(8_030, Some(NODE), step(&hash, RolloutStep::Begin))
+                .await?
+        )?,
+        RolloutAnswer::Begun
+    );
+    assert_eq!(
+        answer(
+            node.call(
+                8_040,
+                Some(NODE),
+                step(
+                    &hash,
+                    RolloutStep::PullStacks {
+                        stacks: vec!["beacon".to_owned(), "web".to_owned()],
+                    }
+                )
+            )
+            .await?
+        )?,
+        RolloutAnswer::Pulled
+    );
+    assert_eq!(
+        node.stopped.pulls(),
+        vec![
+            Some(vec!["master-images".to_owned()]),
+            Some(vec!["beacon".to_owned(), "web".to_owned()]),
+        ]
+    );
+
+    // Seal rejects a cluster rollout that sets both pull_first and pull_layers.
+    let planned = node.plan(8_050, NODE).await?;
+    let bad_seal = node.seal_with_rollout(
+        &[
+            (NODE, &planned.binding.plan_hash),
+            ("app-2", &"8".repeat(64)),
+        ],
+        mm::domain::rollout::ClusterRollout {
+            pull_first: true,
+            pull_layers: vec![vec![0], vec![1]],
+            ..mm::domain::rollout::ClusterRollout::default()
+        },
+    )?;
+    let (code, message) = refusal(
+        &node
+            .call(
+                8_060,
+                Some(NODE),
+                RemoteMethod::SealPlan(Box::new(bad_seal)),
+            )
+            .await?,
+    );
+    assert_eq!(code, "MM_SECURITY", "{message}");
+    assert!(
+        message.contains("both global pre-pull and per-layer image pulls"),
+        "{message}"
+    );
+    Ok(())
+}

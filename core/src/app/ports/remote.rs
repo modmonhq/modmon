@@ -81,11 +81,13 @@ pub trait RemoteUseCases: Send + Sync {
     }
 
     /// Pulls the images `plan` (this host's reviewed part of a rollout)
-    /// runs, before the rollout begins here. No container changes.
+    /// runs — all stacks when `stacks` is `None`, or only the named stacks
+    /// when `stacks` is `Some`. No container changes.
     async fn pull_planned(
         &self,
         _context: &RemoteRequestContext,
         _plan: &crate::domain::deployment::DeploymentPlan,
+        _stacks: Option<&[String]>,
     ) -> Result<(), MmError> {
         Err(MmError::Environment {
             message: "this daemon does not pull a rollout's images ahead".to_owned(),

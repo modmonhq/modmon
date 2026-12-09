@@ -1351,3 +1351,119 @@ fn multi_batch_stages_with_the_same_batches_share_a_wave_when_allowed() {
         "{mismatched}"
     );
 }
+
+#[test]
+fn pull_layers_group_stages_by_after_depth_and_validate_ordering() {
+    use mm::domain::rollout::{RolloutStage, check_pull_layers, pull_layers_of};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let stage = |stack: &str| RolloutStage {
+        stack: stack.to_owned(),
+        batches: vec![vec!["n1".to_owned(), "n2".to_owned()]],
+        start_first: Vec::new(),
+        pause_on_failure: Vec::new(),
+        jobs: Vec::new(),
+        ahead: Vec::new(),
+    };
+    let after = |pairs: &[(&str, &[&str])]| -> BTreeMap<String, BTreeSet<String>> {
+        pairs
+            .iter()
+            .map(|(stack, deps)| {
+                (
+                    (*stack).to_owned(),
+                    deps.iter().map(|dep| (*dep).to_owned()).collect(),
+                )
+            })
+            .collect()
+    };
+
+    let independent = vec![stage("api"), stage("web")];
+    assert!(
+        pull_layers_of(&independent, &BTreeMap::new()).is_empty(),
+        "single-layer plans use global pull_first instead of pull_layers"
+    );
+
+    // Classic local-mirror case: master-images in layer 0, beacon and web in layer 1.
+    let mirror = vec![stage("master-images"), stage("beacon"), stage("web")];
+    let mirror_after = after(&[("beacon", &["master-images"]), ("web", &["master-images"])]);
+    let layers = pull_layers_of(&mirror, &mirror_after);
+    assert_eq!(layers, [vec![0], vec![1, 2]]);
+    assert!(check_pull_layers(&layers, false, &mirror, &mirror_after).is_ok());
+
+    // Interleaved lexicographical stack_order: [a (L0), b (L1 after a), d (L0), c (L1 after d)].
+    let interleaved = vec![stage("a"), stage("b"), stage("d"), stage("c")];
+    let interleaved_after = after(&[("b", &["a"]), ("c", &["d"])]);
+    let interleaved_layers = pull_layers_of(&interleaved, &interleaved_after);
+    assert_eq!(interleaved_layers, [vec![0, 2], vec![1, 3]]);
+    assert!(
+        check_pull_layers(&interleaved_layers, false, &interleaved, &interleaved_after).is_ok()
+    );
+
+    // Three-layer chain: images -> db -> app.
+    let chain = vec![stage("images"), stage("db"), stage("app")];
+    let chain_after = after(&[("db", &["images"]), ("app", &["db"])]);
+    let chain_layers = pull_layers_of(&chain, &chain_after);
+    assert_eq!(chain_layers, [vec![0], vec![1], vec![2]]);
+    assert!(check_pull_layers(&chain_layers, false, &chain, &chain_after).is_ok());
+
+    // Transitive after: edges across omitted intermediate stacks:
+    // full graph is master-images -> etcd -> database -> portal,
+    // while the plan only includes [master-images, portal].
+    let transitive_after_map = after(&[
+        ("etcd", &["master-images"]),
+        ("database", &["etcd"]),
+        ("portal", &["database"]),
+    ]);
+    let subset = vec![stage("master-images"), stage("portal")];
+    let subset_layers = pull_layers_of(&subset, &transitive_after_map);
+    assert_eq!(
+        subset_layers,
+        [vec![0], vec![1]],
+        "omitted intermediate stacks must not collapse portal into layer 0"
+    );
+    assert!(check_pull_layers(&subset_layers, false, &subset, &transitive_after_map).is_ok());
+    assert!(
+        mm::domain::rollout::waves_of(&subset, &transitive_after_map).is_empty(),
+        "transitive after: must also prevent sharing a rollout wave"
+    );
+    let transitive_violation =
+        check_pull_layers(&[vec![1], vec![0]], false, &subset, &transitive_after_map)
+            .err()
+            .unwrap_or_default();
+    assert!(
+        transitive_violation.contains("portal") && transitive_violation.contains("master-images"),
+        "{transitive_violation}"
+    );
+    let transitive_wave_violation =
+        mm::domain::rollout::check_waves(&[vec![0, 1]], &subset, &transitive_after_map)
+            .err()
+            .unwrap_or_default();
+    assert!(
+        transitive_wave_violation.contains("portal")
+            && transitive_wave_violation.contains("master-images"),
+        "{transitive_wave_violation}"
+    );
+
+    // Validation rejections.
+    assert!(check_pull_layers(&layers, true, &mirror, &mirror_after).is_err());
+    assert!(check_pull_layers(&[vec![0, 1, 2]], false, &mirror, &mirror_after).is_err());
+    assert!(
+        check_pull_layers(
+            &[vec![0], vec![], vec![1, 2]],
+            false,
+            &mirror,
+            &mirror_after
+        )
+        .is_err()
+    );
+    assert!(check_pull_layers(&[vec![0, 1], vec![1, 2]], false, &mirror, &mirror_after).is_err());
+    assert!(check_pull_layers(&[vec![0], vec![1]], false, &mirror, &mirror_after).is_err());
+    assert!(check_pull_layers(&[vec![0], vec![1, 2, 9]], false, &mirror, &mirror_after).is_err());
+    let early = check_pull_layers(&[vec![0, 1], vec![2]], false, &mirror, &mirror_after)
+        .err()
+        .unwrap_or_default();
+    assert!(
+        early.contains("beacon") && early.contains("master-images"),
+        "{early}"
+    );
+}

@@ -46,13 +46,14 @@ pub use unchanged::{
 #[path = "rollout/waves.rs"]
 mod waves;
 pub use waves::{
-    STACKS_AT_ONCE, check_waves, share_same_wave, shares_a_wave, waves_of, waves_of_with,
+    STACKS_AT_ONCE, check_pull_layers, check_waves, pull_layers_of, share_same_wave, shares_a_wave,
+    waves_of, waves_of_with,
 };
 #[path = "rollout/versions.rs"]
 mod versions;
 pub use versions::{
-    BATCHED_WAVES_STEP, DAEMON_ROLLOUT_STEPS, NEWER_ROLLOUT_STEPS, NodeSteps, knows_batched_waves,
-    knows_newer_steps,
+    BATCHED_WAVES_STEP, DAEMON_ROLLOUT_STEPS, NEWER_ROLLOUT_STEPS, NodeSteps, PULL_STACKS_STEP,
+    knows_batched_waves, knows_newer_steps, knows_pull_stacks,
 };
 #[path = "rollout/steps.rs"]
 mod steps;
@@ -477,9 +478,15 @@ pub struct ClusterRollout {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub once: Vec<StageJob>,
     /// Every node pulls the images it runs before any node is replaced.
-    /// Only when every node's `mmd` knows the `pull` step.
+    /// Only when every node's `mmd` knows `pull` and no planned stage
+    /// follows another via `after:`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pull_first: bool,
+    /// The stages grouped by `after:` dependency layer (indices into
+    /// `stages`), when `after:` orders at least one planned stage after
+    /// another and every node's `mmd` knows `pull_stacks`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pull_layers: Vec<Vec<usize>>,
     /// The stages in waves (indices into `stages`): the stages of a wave
     /// roll out side by side. Empty when every stage rolls out alone, and
     /// unless every node's `mmd` knows the `stacks` step.
@@ -657,6 +664,7 @@ impl ClusterRollout {
             ran_once: BTreeMap::new(),
             once: placed_jobs(nodes.iter(), |job| job.run == JobWhen::Once),
             pull_first: false,
+            pull_layers: Vec::new(),
             waves: Vec::new(),
             older_nodes: Vec::new(),
         }
@@ -683,7 +691,15 @@ impl ClusterRollout {
             .collect();
         let newer = self.older_nodes.is_empty();
         let batched = newer && nodes.iter().all(|node| knows_batched_waves(&node.steps));
-        self.pull_first = newer && !self.stages.is_empty();
+        let pull_stacks = newer && nodes.iter().all(|node| knows_pull_stacks(&node.steps));
+        let pull_layers = pull_layers_of(&self.stages, after);
+        if pull_layers.is_empty() {
+            self.pull_first = newer && !self.stages.is_empty();
+            self.pull_layers = Vec::new();
+        } else {
+            self.pull_first = false;
+            self.pull_layers = if pull_stacks { pull_layers } else { Vec::new() };
+        }
         self.waves = if newer {
             waves_of_with(&self.stages, after, batched)
         } else {

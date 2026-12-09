@@ -125,7 +125,10 @@ impl RemoteDaemon {
                 self.holder(context, hash)?;
                 self.ready_storage(context, hash, timeout, pass).await?
             }
-            RolloutStep::Pull => self.pull_rollout(context, hash, timeout, passed()?).await?,
+            RolloutStep::Pull => self.pull_rollout(context, hash, None, timeout, passed()?).await?,
+            RolloutStep::PullStacks { stacks } => {
+                self.pull_rollout(context, hash, Some(stacks), timeout, passed()?).await?
+            }
             RolloutStep::Begin => {
                 let authorization = plan_authorization.ok_or_else(|| MmError::State {
                     message: "the rollout's plan authorization was not checked".to_owned(),

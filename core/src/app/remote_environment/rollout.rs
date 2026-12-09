@@ -95,29 +95,30 @@ impl RemoteEnvironment {
         progress: NodeProgress<'_>,
     ) -> Result<Vec<Outcome>, MmError> {
         self.hold_all(plan_hash, nodes).await?;
-        self.address_all(plan_hash, nodes, progress).await?;
-        if let Some(storage) = storage {
-            self.ready_storage(plan_hash, nodes, storage, progress)
-                .await?;
-        }
-        if rollout.pull_first {
-            self.pull_all(plan_hash, nodes, rollout, progress).await?;
-        }
-        let mut walk = Walk {
-            environment: self,
-            plan_hash,
-            nodes,
-            rollout,
-            progress,
-            begun: Vec::new(),
-        };
         let beat = still_here(nodes, plan_hash);
-        let work = walk.run();
+        let work = async {
+            self.address_all(plan_hash, nodes, progress).await?;
+            if let Some(storage) = storage {
+                self.ready_storage(plan_hash, nodes, storage, progress)
+                    .await?;
+            }
+            self.pull_before_rollout(plan_hash, nodes, rollout, progress)
+                .await?;
+            let mut walk = Walk {
+                environment: self,
+                plan_hash,
+                nodes,
+                rollout,
+                progress,
+                begun: Vec::new(),
+            };
+            Ok(walk.run().await)
+        };
         tokio::pin!(beat, work);
-        Ok(tokio::select! {
+        tokio::select! {
             outcomes = &mut work => outcomes,
             never = &mut beat => match never {},
-        })
+        }
     }
 
     /// Takes the environment's deployment lock on every node of the plan,
@@ -398,6 +399,9 @@ impl Walk<'_> {
             RolloutStep::Apply { stack } => stack.clone(),
             RolloutStep::Ahead { stack } => format!("{stack} (what its jobs need)"),
             RolloutStep::Job { stack, job } => format!("{stack}: job {job}"),
+            RolloutStep::PullStacks { stacks } => {
+                format!("pulling images ({})", stacks.join(", "))
+            }
             RolloutStep::Begin => "preparing".to_owned(),
             RolloutStep::Finish => "finishing".to_owned(),
             RolloutStep::Rollback => "rolling back".to_owned(),
@@ -420,7 +424,7 @@ impl Walk<'_> {
         let mut outcomes = (0..self.nodes.len())
             .map(|index| outcome(self.name(index), NodeApplyState::NotStarted))
             .collect::<Vec<_>>();
-        let fault = match self.stages().await {
+        let fault = match self.walk_stages().await {
             Some(fault) => Some(fault),
             None => self.finish(&mut outcomes).await,
         };
@@ -428,21 +432,6 @@ impl Walk<'_> {
             self.unwind(&mut outcomes, fault).await;
         }
         outcomes
-    }
-
-    /// Every stage in order, or wave by wave; returns where the rollout
-    /// stopped, if it did.
-    async fn stages(&mut self) -> Option<Fault> {
-        let rollout = self.rollout;
-        if !rollout.waves.is_empty() {
-            return self.waves().await;
-        }
-        for stage in &rollout.stages {
-            if let Some(fault) = self.stage(stage).await {
-                return Some(fault);
-            }
-        }
-        None
     }
 
     /// One stage: its jobs, then its batches of nodes, one after the other.
