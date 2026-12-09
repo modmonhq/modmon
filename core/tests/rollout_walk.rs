@@ -44,6 +44,8 @@ struct Script {
     sick: Option<StepFailure>,
     /// A job that fails here.
     failing_job: Option<String>,
+    /// A job that is skipped here because its stack is unchanged.
+    skipped_job: Option<String>,
     /// Another deployment holds the environment on this node.
     busy: bool,
     /// The node cannot reach the storage node.
@@ -205,6 +207,9 @@ impl RemoteTransport for Node {
                     log: vec!["relation \"orders\" does not exist".to_owned()],
                     code: None,
                 }))
+            }
+            RolloutStep::Job { job, .. } if script.skipped_job.as_ref() == Some(&job) => {
+                Ok(RolloutAnswer::JobSkipped)
             }
             RolloutStep::Job { job, .. } => Ok(RolloutAnswer::JobRan(Box::new(ran(&job)))),
             RolloutStep::Ahead { .. } => Ok(RolloutAnswer::Applied { addresses }),
@@ -1867,5 +1872,148 @@ async fn every_node_finishes_at_once_and_a_failed_finish_leaves_the_others_appli
     assert!(report.nodes[1].rolled_back, "the node undid its own part");
     assert_eq!(cluster.steps_of("db-1"), ["hold", "begin", "finish"]);
     assert!(!cluster.steps_of("app-1").contains(&"rollback".to_owned()));
+    Ok(())
+}
+
+#[test]
+fn multi_batch_shared_waves_require_every_node_to_advertise_batched_waves() {
+    use mm::domain::rollout::{
+        DAEMON_ROLLOUT_STEPS, NEWER_ROLLOUT_STEPS, NodeSteps, knows_batched_waves,
+        knows_newer_steps,
+    };
+
+    let v016 = NEWER_ROLLOUT_STEPS.map(str::to_owned).to_vec();
+    let v017 = DAEMON_ROLLOUT_STEPS.map(str::to_owned).to_vec();
+    assert!(knows_newer_steps(&v016));
+    assert!(!knows_batched_waves(&v016));
+    assert!(knows_newer_steps(&v017));
+    assert!(knows_batched_waves(&v017));
+
+    let node = |name: &str, version: &str, steps: &[String]| NodeSteps {
+        node: name.to_owned(),
+        daemon_version: version.to_owned(),
+        steps: steps.to_vec(),
+    };
+    let rollout = ClusterRollout {
+        stages: vec![
+            stage("a", &[&["app-1"], &["app-2"], &["db-1"]]),
+            stage("b", &[&["app-1"], &["app-2"], &["db-1"]]),
+            stage("c", &[&["app-1", "app-2"]]),
+            stage("d", &[&["app-2", "db-1"]]),
+        ],
+        ..ClusterRollout::default()
+    };
+
+    let upgraded = rollout.clone().for_daemons(
+        &[
+            node("app-1", "0.1.7", &v017),
+            node("app-2", "0.1.7", &v017),
+            node("db-1", "0.1.7", &v017),
+        ],
+        &Default::default(),
+    );
+    assert!(upgraded.older_nodes.is_empty());
+    assert!(upgraded.pull_first);
+    assert_eq!(upgraded.waves, [vec![0, 1], vec![2, 3]]);
+
+    let mixed = rollout.for_daemons(
+        &[
+            node("app-1", "0.1.7", &v017),
+            node("app-2", "0.1.6", &v016),
+            node("db-1", "0.1.7", &v017),
+        ],
+        &Default::default(),
+    );
+    assert!(
+        mixed.older_nodes.is_empty(),
+        "0.1.6 nodes still know pull and stacks"
+    );
+    assert!(mixed.pull_first);
+    assert_eq!(
+        mixed.waves,
+        [vec![0], vec![1], vec![2, 3]],
+        "mixed cluster keeps single-batch waves and avoids multi-batch waves"
+    );
+}
+
+#[tokio::test]
+async fn a_multi_batch_shared_wave_rolls_batch_by_batch_and_stops_on_failure() -> TestResult {
+    let passing = cluster()?;
+    let hash = passing.sealed_in_waves(
+        vec![
+            stage("alpha", &[&["app-1"], &["app-2"], &["db-1"]]),
+            stage("beta", &[&["app-1"], &["app-2"], &["db-1"]]),
+        ],
+        None,
+        false,
+        vec![vec![0, 1]],
+    )?;
+    let report = passing.environment.apply_deployment(&hash, &|_| {}).await?;
+    assert!(report.succeeded());
+    let steps = passing.steps();
+    let batch0 = steps
+        .iter()
+        .position(|step| step == "app-1:stacks:alpha+beta")
+        .ok_or("app-1 did not run alpha+beta")?;
+    let batch1 = steps
+        .iter()
+        .position(|step| step == "app-2:stacks:alpha+beta")
+        .ok_or("app-2 did not run alpha+beta")?;
+    let batch2 = steps
+        .iter()
+        .position(|step| step == "db-1:stacks:alpha+beta")
+        .ok_or("db-1 did not run alpha+beta")?;
+    assert!(batch0 < batch1 && batch1 < batch2, "{steps:?}");
+
+    let failing = cluster()?;
+    locked(&failing.nodes[1].script).sick = Some(sick("beta", "worker"));
+    let hash = failing.sealed_in_waves(
+        vec![
+            stage("alpha", &[&["app-1"], &["app-2"], &["db-1"]]),
+            stage("beta", &[&["app-1"], &["app-2"], &["db-1"]]),
+        ],
+        None,
+        false,
+        vec![vec![0, 1]],
+    )?;
+    let report = failing.environment.apply_deployment(&hash, &|_| {}).await?;
+    assert_eq!(
+        states(&report),
+        [
+            ("app-1", NodeApplyState::RolledBack),
+            ("app-2", NodeApplyState::Failed),
+            ("db-1", NodeApplyState::NotStarted),
+        ]
+    );
+    assert!(
+        !failing.steps_of("db-1").contains(&"begin".to_owned()),
+        "batch 2 never began after batch 1 failed"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_skipped_before_deploy_job_reports_skipped_and_continues_the_stage() -> TestResult {
+    let cluster = cluster()?;
+    locked(&cluster.nodes[0].script).skipped_job = Some("migrate".to_owned());
+    let mut app = stage("app", &[&["app-1"]]);
+    app.jobs.push(mm::domain::rollout::StageJob {
+        job: "migrate".to_owned(),
+        node: "app-1".to_owned(),
+        timeout_seconds: 60,
+    });
+    let hash = cluster.reviewed(vec![app])?;
+    let said = Mutex::new(Vec::new());
+    let report = cluster
+        .environment
+        .apply_deployment(&hash, &|line| locked(&said).push(line.to_string()))
+        .await?;
+    assert!(report.succeeded());
+    let said = locked(&said);
+    assert!(
+        said.iter()
+            .any(|line| line == "app-1: job migrate skipped (unchanged)"),
+        "{said:?}"
+    );
     Ok(())
 }

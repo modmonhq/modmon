@@ -596,7 +596,7 @@ impl crate::app::ports::RemoteUseCases for DaemonUseCaseAdapter {
         deployment_plan_hash: &str,
         stack: &str,
         job: &str,
-    ) -> Result<crate::domain::scheduler::JobRun, MmError> {
+    ) -> Result<crate::app::JobStepOutcome, MmError> {
         let selection = self.selection(context)?;
         // A rollout step's reviewed plan is the cluster plan.
         let label = crate::domain::scheduler::deployment_label(

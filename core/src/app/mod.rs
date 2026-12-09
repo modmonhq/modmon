@@ -79,8 +79,8 @@ pub use cluster_setup::{
 pub use dashboard::{DashboardQueryService, RegisteredDashboardHostSource};
 pub use deployment::{DeploymentManager, DeploymentManagerDependencies, DeploymentPlanner};
 pub use deployment_apply::{
-    DeploymentExecutionPorts, DeploymentService, EnvironmentMaterial, PreparedEnvironments,
-    StackOutcome, StackStep,
+    DeploymentExecutionPorts, DeploymentService, EnvironmentMaterial, JobStepOutcome,
+    PreparedEnvironments, StackOutcome, StackStep,
 };
 pub use development_mount::{DevelopmentMountManager, DevelopmentMountPlanRequest};
 pub use environment::{

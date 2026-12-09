@@ -121,3 +121,72 @@ environments:
     }
     Ok(())
 }
+
+#[test]
+fn skip_when_unchanged_is_only_allowed_on_before_deploy_jobs()
+-> Result<(), Box<dyn std::error::Error>> {
+    let source = r#"
+schema-version: 1
+project:
+  id: 00000000-0000-0000-0000-000000000001
+  name: skip-unchanged-validation
+target: local
+stacks:
+  app:
+    files: [compose.yaml]
+modules:
+  shop:
+    path: .
+    services:
+      web: { stack: app }
+jobs:
+  migrate:
+    module: shop
+    service: web
+    command: [migrate]
+    run: before-deploy
+    skip-when-unchanged: true
+  clear:
+    module: shop
+    service: web
+    command: [clear]
+    run: after-deploy
+    skip-when-unchanged: true
+  seed:
+    module: shop
+    service: web
+    command: [seed]
+    run: once
+    skip-when-unchanged: true
+  manual:
+    module: shop
+    service: web
+    command: [manual]
+    skip-when-unchanged: true
+environments:
+  local:
+    bindings: {}
+"#;
+    let config = serde_yaml_ng::from_str::<MmConfig>(source)?;
+    let document = ConfigDocument {
+        config,
+        root: PathBuf::from("/workspace"),
+        path: PathBuf::from("/workspace/mm.yaml"),
+        sources: Default::default(),
+        source_hash: "a".repeat(64),
+        unknown_keys: Vec::new(),
+    };
+    let report = validate(&document, "local");
+    let invalid = report
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "MM_JOB_SKIP_WHEN_UNCHANGED_INVALID")
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(invalid.len(), 3, "{invalid:?}");
+    assert!(invalid.iter().any(|msg| msg.contains("job 'clear'")));
+    assert!(invalid.iter().any(|msg| msg.contains("job 'seed'")));
+    assert!(invalid.iter().any(|msg| msg.contains("job 'manual'")));
+    assert!(!invalid.iter().any(|msg| msg.contains("job 'migrate'")));
+    Ok(())
+}

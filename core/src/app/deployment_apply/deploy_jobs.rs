@@ -8,16 +8,28 @@ use super::*;
 use crate::domain::rollout::DeployJob;
 use crate::domain::scheduler::JobRun;
 
+/// What a `before-deploy` job step did on this host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobStepOutcome {
+    /// The job ran to its end.
+    Ran(Box<JobRun>),
+    /// The job did not run because it sets `skip-when-unchanged` and its
+    /// stack on this host already runs what the plan would start.
+    Skipped,
+}
+
 impl DeploymentService {
-    /// The step of a rollout that runs job `job` of `stack` on this host.
-    /// Its run is filed under `label` (`domain::scheduler::deployment_label`).
+    /// The step of a rollout that runs job `job` of `stack` on this host, or
+    /// skips it when it opts into `skip-when-unchanged` and its stack on
+    /// this host already runs what the plan would start. Its run is filed
+    /// under `label` (`domain::scheduler::deployment_label`).
     pub async fn roll_job(
         &self,
         selection: &WorkspaceSelection,
         (plan_hash, label): (&str, &str),
         stack: &str,
         job: &str,
-    ) -> Result<JobRun, MmError> {
+    ) -> Result<JobStepOutcome, MmError> {
         let running = self.running_rollout(selection, plan_hash)?.ok_or_else(|| {
             MmError::State {
                 message: format!(
@@ -61,10 +73,19 @@ impl DeploymentService {
         if jobs.is_empty() {
             return Ok(None);
         }
-        if let Some(stack_plan) = plan
+        let stack_plan = plan
             .stacks
             .iter()
-            .find(|candidate| candidate.stack == stack)
+            .find(|candidate| candidate.stack == stack);
+        if jobs.iter().all(|job| job.skip_when_unchanged)
+            && let Some(stack_plan) = stack_plan
+            && self
+                .unchanged_here(plan, target, stack_plan, environments)
+                .await
+        {
+            return Ok(None);
+        }
+        if let Some(stack_plan) = stack_plan
             && let Err(failure) = self
                 .apply_ahead(plan, target, stack_plan, environments)
                 .await?
@@ -72,7 +93,7 @@ impl DeploymentService {
             return Ok(Some(failure));
         }
         for job in jobs {
-            let run = self
+            let outcome = self
                 .run_deploy_job(
                     selection,
                     (plan, target, &plan.plan_hash),
@@ -81,7 +102,9 @@ impl DeploymentService {
                     environments,
                 )
                 .await?;
-            if run.state != crate::domain::scheduler::JobRunState::Succeeded {
+            if let JobStepOutcome::Ran(run) = outcome
+                && run.state != crate::domain::scheduler::JobRunState::Succeeded
+            {
                 return Ok(Some(crate::domain::rollout::job_failure(
                     stack,
                     &run,
@@ -99,10 +122,7 @@ impl DeploymentService {
         stack: &str,
         job: &str,
         environments: Option<&crate::domain::environment::PreparedEnvironmentBundle>,
-    ) -> Result<JobRun, MmError> {
-        let jobs = self.jobs.as_ref().ok_or_else(|| MmError::State {
-            message: format!("this host cannot run job '{job}' in a deployment"),
-        })?;
+    ) -> Result<JobStepOutcome, MmError> {
         let stack_plan = plan
             .stacks
             .iter()
@@ -113,8 +133,26 @@ impl DeploymentService {
                     plan.plan_hash
                 ),
             })?;
+        let skip_when_unchanged = plan.rollout.jobs.iter().any(|planned| {
+            planned.stack == stack
+                && planned.job == job
+                && planned.run == crate::domain::config::JobWhen::BeforeDeploy
+                && planned.skip_when_unchanged
+        });
+        if skip_when_unchanged
+            && self
+                .unchanged_here(plan, target, stack_plan, environments)
+                .await
+        {
+            return Ok(JobStepOutcome::Skipped);
+        }
+        let jobs = self.jobs.as_ref().ok_or_else(|| MmError::State {
+            message: format!("this host cannot run job '{job}' in a deployment"),
+        })?;
         let runtime_target = stack_runtime_target(plan, target, stack_plan, environments, false);
-        jobs.run(selection, job, runtime_target, label).await
+        Ok(JobStepOutcome::Ran(Box::new(
+            jobs.run(selection, job, runtime_target, label).await?,
+        )))
     }
 
     /// Starts, or replaces, the services of a stack that its

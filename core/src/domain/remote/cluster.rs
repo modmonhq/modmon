@@ -541,7 +541,7 @@ pub struct NodeFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_store: Option<crate::domain::secret_store::StoreStatus>,
     /// The rollout steps the node's `mmd` knows beyond the first ones
-    /// (`domain::rollout::NEWER_ROLLOUT_STEPS`).
+    /// (`domain::rollout::DAEMON_ROLLOUT_STEPS`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rollout_steps: Vec<String>,
     /// The compressed push bundle encodings the node's `mmd` unpacks

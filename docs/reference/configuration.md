@@ -633,6 +633,7 @@ jobs:
     command: ["php", "artisan", "migrate", "--force"]
     environments: [production] # optional; every environment by default
     run: before-deploy # optional: before-deploy, after-deploy, or once
+    skip-when-unchanged: true # optional; before-deploy only, false by default
     timeout: 10m
     retry: { attempts: 3, backoff: 5s, max-backoff: 5m }
     output-limit-bytes: 65536
@@ -665,11 +666,15 @@ runs the service. `mm config validate` refuses a placement where the service
 does not run. `run` makes a deployment run the job by itself: `before-deploy`
 after what its service depends on is healthy and before the service is
 started or replaced, `after-deploy` once the deployment converged, `once` the
-first time the environment is deployed with it. `environment: NAME` is read as
+first time the environment is deployed with it. For a `before-deploy` job,
+`skip-when-unchanged: true` skips running the job when its stack on the host
+already runs what the deployment would start (it defaults to `false` and is
+refused on any other `run` value). `environment: NAME` is read as
 `environments: [NAME]`. An environment a job leaves out has neither the job
 nor its schedules. A schedule's `environments` narrows it further; each name
 must be an environment its job runs in. `mm.overrides.yaml` cannot set a
-job's `run`, `user`, or `environments`, or a schedule's `environments`. See
+job's `run`, `skip-when-unchanged`, `user`, or `environments`, or a schedule's
+`environments`. See
 [Jobs and durable schedules](../jobs-and-schedules.md) for timing, recovery,
 and operational semantics.
 

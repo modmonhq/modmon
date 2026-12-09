@@ -24,6 +24,7 @@ pub(super) fn model() -> Model {
             command: vec!["cleanup".to_owned()],
             environments: None,
             run: None,
+            skip_when_unchanged: false,
             timeout: DurationSpec("30s".to_owned()),
             retry: RetryPolicyConfig::default(),
             output_limit_bytes: 1024,

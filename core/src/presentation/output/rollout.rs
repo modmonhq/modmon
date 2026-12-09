@@ -294,10 +294,17 @@ pub(crate) fn job_lines(
         .map(|(node, job)| {
             let place = node.map(|node| format!(" on {node}")).unwrap_or_default();
             let when = match job.run {
-                JobWhen::BeforeDeploy => format!(
-                    "before {} is started or replaced, once what it depends on is healthy; a failure stops the deployment there",
-                    job.service
-                ),
+                JobWhen::BeforeDeploy => {
+                    let skip = if job.skip_when_unchanged {
+                        "; skipped when its stack is unchanged"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "before {} is started or replaced, once what it depends on is healthy{skip}; a failure stops the deployment there",
+                        job.service
+                    )
+                }
                 JobWhen::AfterDeploy => "once the deployment converged".to_owned(),
                 JobWhen::Once => match ran_once.get(&job.job) {
                     Some(record) => format!(

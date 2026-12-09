@@ -25,6 +25,10 @@ pub struct JobConfig {
     /// out, the job runs only when asked (`mm job run`) or scheduled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<JobWhen>,
+    /// For a `before-deploy` job: skip running it when its stack on the host
+    /// already runs what the deployment would start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skip_when_unchanged: bool,
     #[serde(default = "default_job_timeout")]
     pub timeout: DurationSpec,
     #[serde(default)]

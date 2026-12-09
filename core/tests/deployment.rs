@@ -74,6 +74,8 @@ mod first_failure;
 mod restarted_rollback;
 #[path = "deployment/rollback_routes.rs"]
 mod rollback_routes;
+#[path = "deployment/skip_unchanged_jobs.rs"]
+mod skip_unchanged_jobs;
 
 const PROJECT_ID: &str = "019c527b-6242-7b43-bfd4-bd60e27c1de3";
 const TARGET_ID: &str = "319c527b-6242-7b43-bfd4-bd60e27c1de3";
@@ -5820,6 +5822,9 @@ struct FakeRuntime {
     /// The draining containers each start-first look and unchanged look
     /// was given, as `beside:<services>:<ids>` and `unchanged:<ids>`.
     told_draining: Mutex<Vec<String>>,
+    /// Whether `stack_unchanged` reports the stack as already matching the
+    /// rendered files.
+    report_unchanged: AtomicBool,
     /// The services whose containers run under another AppArmor profile
     /// than new ones get; a recreate brings them to it.
     apparmor_drift: Mutex<Vec<mm::domain::remote::ProfileDrift>>,
@@ -6242,7 +6247,7 @@ impl LocalDeploymentRuntime for FakeRuntime {
         leaving: &[String],
     ) -> Result<bool, MmError> {
         self.tell_draining(format!("unchanged:{}", leaving.join(",")))?;
-        Ok(false)
+        Ok(self.report_unchanged.load(Ordering::SeqCst))
     }
 
     async fn outdated_containers(

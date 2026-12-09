@@ -435,14 +435,15 @@ impl RemoteDaemon {
         let running = self.use_cases.roll_job(&rolling, &plan.plan_hash, stack, job);
         let answer = match self.watched(context, pass, timeout, running).await {
             Err(error @ MmError::Security { .. }) => return Err(self.lease_ends(context, hash, error)),
-            Ok(run) if run.state == crate::domain::scheduler::JobRunState::Succeeded => {
-                RolloutAnswer::JobRan(Box::new(run))
+            Ok(crate::app::JobStepOutcome::Skipped) => RolloutAnswer::JobSkipped,
+            Ok(crate::app::JobStepOutcome::Ran(run))
+                if run.state == crate::domain::scheduler::JobRunState::Succeeded =>
+            {
+                RolloutAnswer::JobRan(run)
             }
-            Ok(run) => RolloutAnswer::Failed(crate::domain::rollout::job_failure(
-                stack,
-                &run,
-                plan.rollout.failure_log_lines(),
-            )),
+            Ok(crate::app::JobStepOutcome::Ran(run)) => RolloutAnswer::Failed(
+                crate::domain::rollout::job_failure(stack, &run, plan.rollout.failure_log_lines()),
+            ),
             Err(error) => {
                 let error = host_failure(context, "job", error);
                 RolloutAnswer::Failed(StepFailure {

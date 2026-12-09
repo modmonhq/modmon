@@ -142,8 +142,17 @@ fn protected_override(overlay: &Value) -> Option<String> {
                 })
             })
     };
-    if let Some(key) = entry_key("jobs", &["run", "user", "environments", "environment"])
-        .or_else(|| entry_key("schedules", &["environments", "environment"]))
+    if let Some(key) = entry_key(
+        "jobs",
+        &[
+            "run",
+            "skip-when-unchanged",
+            "user",
+            "environments",
+            "environment",
+        ],
+    )
+    .or_else(|| entry_key("schedules", &["environments", "environment"]))
     {
         return Some(key);
     }

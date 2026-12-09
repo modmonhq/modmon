@@ -1290,3 +1290,64 @@ fn the_heavy_cluster_example_rolls_out_in_layers() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn multi_batch_stages_with_the_same_batches_share_a_wave_when_allowed() {
+    use mm::domain::rollout::{RolloutStage, check_waves, waves_of, waves_of_with};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let stage = |stack: &str, batches: &[&[&str]]| RolloutStage {
+        stack: stack.to_owned(),
+        batches: batches
+            .iter()
+            .map(|batch| batch.iter().map(|node| (*node).to_owned()).collect())
+            .collect(),
+        start_first: Vec::new(),
+        pause_on_failure: Vec::new(),
+        jobs: Vec::new(),
+        ahead: Vec::new(),
+    };
+    let rolling = &[&["n1"][..], &["n2"][..], &["n3"][..]][..];
+    let one = &[&["n1", "n2", "n3"][..]][..];
+    let other_rolling = &[&["n2"][..], &["n3"][..]][..];
+    let stages = vec![
+        stage("alpha", rolling),
+        stage("beta", one),
+        stage("gamma", rolling),
+        stage("delta", one),
+        stage("epsilon", other_rolling),
+    ];
+    let order = BTreeMap::<String, BTreeSet<String>>::new();
+
+    let waves = waves_of(&stages, &order);
+    assert_eq!(
+        waves,
+        [vec![0, 2], vec![1, 3], vec![4]],
+        "matching multi-batch stages share a wave; single-batch stages share another; unmatched goes alone"
+    );
+    assert!(check_waves(&waves, &stages, &order).is_ok());
+
+    let single_only = waves_of_with(&stages, &order, false);
+    assert_eq!(
+        single_only,
+        [vec![0], vec![1, 3], vec![2], vec![4]],
+        "older daemons without batched_waves keep multi-batch stages solo while preserving single-batch waves"
+    );
+    assert!(check_waves(&single_only, &stages, &order).is_ok());
+
+    let reversed = vec![
+        stage("alpha", &[&["n1"], &["n2"]]),
+        stage("beta", &[&["n2"], &["n1"]]),
+    ];
+    assert!(
+        waves_of(&reversed, &order).is_empty(),
+        "different batch order cannot share a wave"
+    );
+    let mismatched = check_waves(&[vec![0, 1]], &reversed, &order)
+        .err()
+        .unwrap_or_default();
+    assert!(
+        mismatched.contains("stack 'beta'") && mismatched.contains("'alpha'"),
+        "{mismatched}"
+    );
+}
