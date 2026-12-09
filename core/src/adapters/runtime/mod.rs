@@ -18,6 +18,7 @@ pub(crate) mod podman_apparmor;
 mod podman_compose;
 mod project_services;
 pub(crate) mod registry_auth;
+mod unchanged;
 mod usage;
 mod waiting;
 

@@ -523,6 +523,26 @@ impl LocalDeploymentRuntime for PodmanComposeRuntime {
         self.start_beside_old(target, services, leaving).await
     }
 
+    async fn stack_unchanged(
+        &self,
+        target: &RuntimeTarget,
+        counts: &BTreeMap<String, u32>,
+        leaving: &[String],
+    ) -> Result<bool, MmError> {
+        require_local_target(target)?;
+        self.require_local_engine_environment()?;
+        let hashes = self.config_hashes(target).await?;
+        let base = |args: Vec<String>| self.command_spec(args);
+        crate::adapters::runtime::unchanged::StackUnchanged {
+            process: self.process.as_ref(),
+            engine: self,
+            program: &self.executable,
+            base: &base,
+        }
+        .check(target, self.compose_args(target)?, hashes, counts, leaving)
+        .await
+    }
+
     async fn replaced_containers(
         &self,
         target: &RuntimeTarget,
