@@ -11,23 +11,38 @@ enum HandshakeRefusal {
 }
 
 /// What the daemon's answer to the hello agreed on: the protocol of the
-/// session and the daemon's release.
-fn agreed(
+/// session, the daemon's release, and whether both sides agreed on
+/// persistent multiplexing.
+fn agreed_with_capabilities(
     frame: ServerFrame,
     nonce: uuid::Uuid,
     daemon_fingerprint: &str,
-) -> Result<(u16, String), Option<HandshakeRefusal>> {
+) -> Result<(u16, String, bool), Option<HandshakeRefusal>> {
     match frame {
         ServerFrame::Hello { version, hello }
             if ProtocolRange::THIS.contains(version)
                 && hello.client_nonce == nonce
                 && hello.daemon_fingerprint == daemon_fingerprint =>
         {
-            Ok((version, hello.daemon_version))
+            let multiplex = hello
+                .capabilities
+                .iter()
+                .any(|capability| capability == crate::domain::remote::MULTIPLEX_CAPABILITY);
+            Ok((version, hello.daemon_version, multiplex))
         }
         ServerFrame::Error { error, .. } => Err(Some(HandshakeRefusal::Daemon(error))),
         _ => Err(Some(HandshakeRefusal::Mismatch)),
     }
+}
+
+#[cfg(test)]
+fn agreed(
+    frame: ServerFrame,
+    nonce: uuid::Uuid,
+    daemon_fingerprint: &str,
+) -> Result<(u16, String), Option<HandshakeRefusal>> {
+    agreed_with_capabilities(frame, nonce, daemon_fingerprint)
+        .map(|(version, release, _)| (version, release))
 }
 
 const DEVICE_ADDRESS_HELP: &str = "This device connects at its own address for the node: `mm target preference show` lists it, and `mm target preference unset-address` goes back to the repo's address";
@@ -60,6 +75,35 @@ enum Sharing {
 }
 
 impl SshEndpoint {
+    /// Whether this endpoint has a shared `ControlMaster` (either cross-command
+    /// `kept` or process-scoped `ephemeral`) and whether its socket is open.
+    fn has_sharing(&self) -> bool {
+        self.kept.is_some() || self.ephemeral.is_some()
+    }
+
+    fn sharing_is_open(&self) -> bool {
+        self.kept.as_ref().is_some_and(KeptConnection::is_open)
+            || self
+                .ephemeral
+                .as_ref()
+                .is_some_and(|ephemeral| ephemeral.is_open())
+    }
+
+    fn close_sharing(&self) {
+        if let Some(kept) = &self.kept {
+            kept.close();
+        }
+        if let Some(ephemeral) = &self.ephemeral {
+            ephemeral.close();
+        }
+    }
+
+    /// Connects offering the `multiplex` session capability so a single SSH
+    /// relay session can carry all unary requests concurrently.
+    async fn connect_multiplex(&self) -> Result<Connection, MmError> {
+        self.connect_with(None, true).await
+    }
+
     /// A session with the host's daemon, hellos exchanged. With a kept
     /// connection this is a new session on it; one that turns out dead
     /// (the machine slept, the network changed) is closed and replaced by a
@@ -69,38 +113,57 @@ impl SshEndpoint {
     /// asked of the host at any of those points, so trying again cannot
     /// repeat a request.
     async fn connect(&self, read: Option<&ReadRequest>) -> Result<Connection, MmError> {
-        let kept = self.kept.as_ref().filter(|kept| kept.is_open());
+        self.connect_with(read, false).await
+    }
+
+    async fn connect_with(
+        &self,
+        read: Option<&ReadRequest>,
+        offer_multiplex: bool,
+    ) -> Result<Connection, MmError> {
+        // When a shared ControlMaster is configured but its socket is not open
+        // yet, serialize only the initial master establishment so concurrent
+        // RPCs at startup wait for the single handshake instead of opening
+        // parallel SSH connections and hitting sshd MaxStartups throttling.
+        let _master_guard = if self.has_sharing() && !self.sharing_is_open() {
+            Some(self.connect_lock.lock().await)
+        } else {
+            None
+        };
+        let is_open = self.sharing_is_open();
         let _phase = crate::app::timing::phase_of(
             "ssh.connect",
             &format_args!(
                 "{}{}",
                 self.subject,
-                if kept.is_some() { ", kept" } else { "" }
+                if is_open { ", kept" } else { "" }
             ),
         );
-        let first = if kept.is_some() {
+        let first = if is_open {
             Sharing::Kept
         } else {
             Sharing::New
         };
-        let mut failure = match self.attempt(first, read).await {
+        let mut failure = match self.attempt(first, read, offer_multiplex).await {
             Ok(connection) => return Ok(connection),
             Err(failure) => failure,
         };
-        if let (ConnectFailure::Ended(stderr), Some(kept)) = (&failure, kept) {
+        if let ConnectFailure::Ended(stderr) = &failure
+            && is_open
+        {
             tracing::debug!(subject = %self.subject, %stderr, "the kept connection is dead; connecting again");
-            kept.close();
-            failure = match self.attempt(Sharing::New, read).await {
+            self.close_sharing();
+            failure = match self.attempt(Sharing::New, read, offer_multiplex).await {
                 Ok(connection) => return Ok(connection),
                 Err(failure) => failure,
             };
         }
         if let ConnectFailure::Ended(stderr) = &failure
-            && self.kept.is_some()
+            && self.has_sharing()
             && blames_sharing(stderr)
         {
             tracing::debug!(subject = %self.subject, %stderr, "ssh cannot share a connection here; connecting without");
-            failure = match self.attempt(Sharing::Never, read).await {
+            failure = match self.attempt(Sharing::Never, read, offer_multiplex).await {
                 Ok(connection) => return Ok(connection),
                 Err(failure) => failure,
             };
@@ -134,6 +197,7 @@ impl SshEndpoint {
         &self,
         sharing: Sharing,
         read: Option<&ReadRequest>,
+        offer_multiplex: bool,
     ) -> Result<Connection, ConnectFailure> {
         let local = ConnectFailure::Local;
         let read = read.map(ReadRequest::frame).transpose().map_err(local)?;
@@ -166,39 +230,27 @@ impl SshEndpoint {
         else {
             return Err(local(protocol("SSH standard streams were not captured")));
         };
-        // What `ssh` and the relay say when a connection fails. It is read
-        // to the end, and used only to explain a failed handshake.
-        let diagnostics = tokio::spawn(async move {
-            use tokio::io::AsyncReadExt;
-            let mut stderr = stderr.take(64 * 1024);
-            let mut bytes = Vec::new();
-            if let Err(error) = stderr.read_to_end(&mut bytes).await {
-                tracing::debug!(%error, "restricted SSH relay diagnostics could not be read");
-            }
-            String::from_utf8_lossy(&bytes).into_owned()
-        });
+        let diagnostics = spawn_stderr_collector(stderr);
         let mut connection = Connection {
             subject: self.subject.clone(),
             protocol: MINIMUM_PROTOCOL_VERSION,
             daemon_version: String::new(),
-            child,
+            child: ManagedChild(child),
             stdin,
             stdout: FrameReader::new(stdout),
             sent: None,
             _known_hosts: known_hosts,
             _inline_key: inline_key,
             askpass,
+            multiplex: false,
         };
-        let patience = if sharing == Sharing::Kept {
-            KEPT_HELLO_PATIENCE
-        } else {
-            HELLO_PATIENCE
-        };
+        let patience = if sharing == Sharing::Kept { KEPT_HELLO_PATIENCE } else { HELLO_PATIENCE };
         match connection
             .handshake(
                 &self.daemon_fingerprint,
                 patience,
                 read.as_ref().map(|(_, frame)| frame),
+                offer_multiplex,
             )
             .await
         {
@@ -210,21 +262,13 @@ impl SshEndpoint {
             Err(Some(refusal)) => Err(ConnectFailure::Refused(self.refused(refusal))),
             Err(None) => {
                 drop(connection);
-                // Ending `ssh` closes its stderr, so the wait is short. Not
-                // on a kept connection: the background `ssh` holds the
-                // session's streams too, and one whose connection went dead
-                // lets go of them late. What it would say is not needed;
-                // the caller connects again.
-                let waited = if sharing == Sharing::Kept {
-                    Duration::ZERO
-                } else {
-                    Duration::from_secs(3)
-                };
+                let waited = if sharing == Sharing::Kept { Duration::ZERO } else { Duration::from_secs(3) };
                 Err(ConnectFailure::Ended(
-                    match tokio::time::timeout(waited, diagnostics).await {
-                        Ok(Ok(stderr)) => stderr,
-                        _ => String::new(),
-                    },
+                    tokio::time::timeout(waited, diagnostics)
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .unwrap_or_default(),
                 ))
             }
         }
@@ -274,6 +318,18 @@ impl SshEndpoint {
             help,
         }
     }
+}
+
+fn spawn_stderr_collector(stderr: tokio::process::ChildStderr) -> tokio::task::JoinHandle<String> {
+    tokio::spawn(async move {
+        use tokio::io::AsyncReadExt;
+        let mut stderr = stderr.take(64 * 1024);
+        let mut bytes = Vec::new();
+        if let Err(error) = stderr.read_to_end(&mut bytes).await {
+            tracing::debug!(%error, "restricted SSH relay diagnostics could not be read");
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    })
 }
 
 /// Whether `ssh` says the connection failed over sharing rather than over

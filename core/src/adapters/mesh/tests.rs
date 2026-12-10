@@ -195,6 +195,7 @@ impl Simulation {
                 peer.keepalive
                     .map_or_else(|| "off".to_owned(), |seconds| seconds.to_string())
             }),
+            "preshared-keys" => per_peer(&|_| "(none)".to_owned()),
             // `dump` would print the private key: the adapter must never ask.
             other => return fails(&format!("the adapter asked for `wg show {other}`")),
         })
@@ -383,6 +384,8 @@ fn peer(name: &str, byte: u8, last: u8) -> MeshPeer {
             address: Ipv4Addr::new(10, 90, 0, last),
             prefix: 32,
         }],
+        psk_id: None,
+        psk_rotated_at_unix_ms: None,
     }
 }
 
@@ -1162,11 +1165,19 @@ fn a_peer_in_place_gets_no_command() {
         .map(|peer| (peer.name.clone(), peer.endpoint.clone()))
         .collect::<BTreeMap<_, _>>();
     assert!(
-        sync::peer_commands("mm0", &held, &desired, Some(&desired), &resolved).is_empty(),
+        sync::peer_commands(
+            "mm0",
+            &held,
+            &desired,
+            Some(&desired),
+            &resolved,
+            &BTreeMap::new()
+        )
+        .is_empty(),
         "a roamed endpoint is not a difference"
     );
     // Without an earlier state the configured endpoint is put back.
-    let commands = sync::peer_commands("mm0", &held, &desired, None, &resolved);
+    let commands = sync::peer_commands("mm0", &held, &desired, None, &resolved, &BTreeMap::new());
     assert_eq!(commands.len(), 2);
     assert!(
         commands

@@ -32,6 +32,18 @@ pub enum TargetMeshCommand {
         #[arg(long, requires = "plan")]
         yes: bool,
     },
+    /// Immediately rotate per-pair WireGuard pre-shared keys over the mesh
+    /// using post-quantum ML-KEM-768 key exchange. `mmd` already onboards and
+    /// rotates pair PSKs automatically in the background; use this to rotate
+    /// on demand right now.
+    RotatePsk {
+        /// Rotate every pair involving this node.
+        #[arg(long, value_name = "NODE", conflicts_with = "all")]
+        node: Option<String>,
+        /// Rotate every unordered pair of nodes in the cluster.
+        #[arg(long, required_unless_present = "node")]
+        all: bool,
+    },
 }
 
 pub(super) async fn run(
@@ -59,6 +71,7 @@ pub(super) async fn run(
         TargetMeshCommand::Rotate { node, plan, yes } => {
             rotate(invocation, node, plan.as_deref(), yes).await
         }
+        TargetMeshCommand::RotatePsk { node, .. } => rotate_psk(invocation, node.as_deref()).await,
     }
 }
 
@@ -113,5 +126,32 @@ async fn rotate(
         .apply_mesh_rotation(&request, reviewed)
         .await?;
     output::write_mesh_rotation_result(&result, invocation.format)?;
+    Ok(0)
+}
+
+async fn rotate_psk(
+    invocation: &super::dispatch::Invocation,
+    node: Option<&str>,
+) -> Result<u8, MmError> {
+    let services = composition::cluster_setup_services(
+        &invocation.start,
+        invocation.home(),
+        invocation.services.process(),
+        Arc::clone(&invocation.clock),
+    )?;
+    let progress = inline::Progress::new(invocation.format);
+    let outcomes = inline::step(
+        &progress,
+        ("mesh", "Rotating WireGuard pre-shared keys"),
+        services.service.rotate_mesh_psk(
+            &invocation.start,
+            invocation.selection.environment.as_deref(),
+            node,
+        ),
+        |pairs| Some(format!("Rotated {} mesh pair PSK(s)", pairs.len())),
+    )
+    .await?;
+    progress.finish();
+    output::write_mesh_psk_rotation(&outcomes, invocation.format)?;
     Ok(0)
 }

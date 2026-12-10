@@ -200,6 +200,36 @@ fn ssh_shares_a_connection_only_through_the_kept_socket() -> Result<(), Box<dyn 
     ] {
         assert!(shared.contains(&option.to_owned()), "{option}");
     }
+
+    // When reuse is enabled without a kept key (e.g. a configured file or CI
+    // key), a process-scoped ephemeral control socket is created so one command
+    // still reuses its SSH connection, while ClientKey::Only stays isolated.
+    let ephemeral = SshRemoteTransport::for_target(
+        &ssh_target(),
+        ClientAccess {
+            key: &ClientKey::Default(None),
+            reuse: &ConnectionReuse::kept_under(&home.path().join("run")),
+            keys: &ManagedKeys::none(),
+        },
+    )?;
+    let ephemeral_options = options(&ephemeral, true)?;
+    assert!(ephemeral_options.contains(&"ControlMaster=auto".to_owned()));
+    assert!(
+        ephemeral_options
+            .iter()
+            .any(|option| option.starts_with("ControlPath=") && option != "ControlPath=none")
+    );
+    let agent = SshRemoteTransport::for_target(
+        &ssh_target(),
+        ClientAccess {
+            key: &ClientKey::Only(home.path().join("device")),
+            reuse: &ConnectionReuse::kept_under(&home.path().join("run")),
+            keys: &ManagedKeys::none(),
+        },
+    )?;
+    let agent_options = options(&agent, true)?;
+    assert!(agent_options.contains(&"ControlMaster=no".to_owned()));
+    assert!(agent_options.contains(&"ControlPath=none".to_owned()));
     Ok(())
 }
 

@@ -58,6 +58,14 @@ pub struct WireguardMesh {
     /// The UDP port every node listens on.
     pub port: u16,
     pub mtu: u16,
+    /// Automatically establish and rotate per-pair WireGuard pre-shared keys
+    /// between nodes over the mesh (default `true`).
+    pub psk_enabled: bool,
+    /// Require every WireGuard peer pair to have an active pre-shared key
+    /// (default `false`; when `true`, unkeyed peers report `MM_MESH_PSK_REQUIRED`).
+    pub psk_required: bool,
+    /// Automatic pre-shared key rotation cadence in seconds (default `7d`).
+    pub psk_rotate_every_seconds: u64,
 }
 
 impl Default for WireguardMesh {
@@ -66,6 +74,43 @@ impl Default for WireguardMesh {
             subnet: DEFAULT_SUBNET,
             port: DEFAULT_PORT,
             mtu: DEFAULT_MTU,
+            psk_enabled: true,
+            psk_required: false,
+            psk_rotate_every_seconds: crate::domain::mesh::DEFAULT_PSK_ROTATE_SECONDS,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Optional `cluster.mesh.preshared-keys` settings for automatic per-pair
+/// WireGuard pre-shared keys and scheduled post-quantum rotation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[schemars(deny_unknown_fields)]
+pub struct MeshPskConfig {
+    /// Automatically onboard and rotate per-pair pre-shared keys on `mmd`.
+    /// Default `true`.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Require every peer pair to carry an active pre-shared key in
+    /// `mm target mesh status`. Default `false`.
+    #[serde(default)]
+    pub required: bool,
+    /// How often `mmd` rotates each pair's pre-shared key automatically, such
+    /// as `7d` or `30d`. Default `7d`; between `1h` and `365d`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotate_every: Option<crate::domain::config::DurationSpec>,
+}
+
+impl Default for MeshPskConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            required: false,
+            rotate_every: None,
         }
     }
 }
@@ -86,6 +131,9 @@ pub struct MeshFields {
     /// WireGuard overhead. Default `1420`, which fits a 1500-byte underlay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mtu: Option<u16>,
+    /// Automatic per-pair WireGuard pre-shared keys and scheduled rotation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preshared_keys: Option<MeshPskConfig>,
     /// Use this existing private interface (`eth1`) instead of creating a
     /// WireGuard mesh. Every node then declares its `private-address`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,20 +151,56 @@ impl TryFrom<MeshFields> for MeshConfig {
                 subnet: None,
                 port: None,
                 mtu: None,
+                preshared_keys: None,
             } => Ok(Self::Interface(interface)),
             MeshFields {
                 interface: Some(_), ..
             } => Err(
-                "mesh takes either interface: (an existing private network) or subnet:, port:, and mtu: (a WireGuard mesh mm creates), not both"
+                "mesh takes either interface: (an existing private network) or subnet:, port:, mtu:, and preshared-keys: (a WireGuard mesh mm creates), not both"
                     .to_owned(),
             ),
             MeshFields {
-                subnet, port, mtu, ..
-            } => Ok(Self::Wireguard(WireguardMesh {
-                subnet: subnet.unwrap_or(defaults.subnet),
-                port: port.unwrap_or(defaults.port),
-                mtu: mtu.unwrap_or(defaults.mtu),
-            })),
+                subnet,
+                port,
+                mtu,
+                preshared_keys,
+                ..
+            } => {
+                let psk = preshared_keys.unwrap_or_default();
+                let rotate_every_seconds = match &psk.rotate_every {
+                    None => defaults.psk_rotate_every_seconds,
+                    Some(spec) => {
+                        let parsed = spec.parse().map_err(|problem| {
+                            format!("cluster.mesh.preshared-keys.rotate-every {problem}")
+                        })?;
+                        let secs = parsed.as_secs();
+                        if !(crate::domain::mesh::MIN_PSK_ROTATE_SECONDS
+                            ..=crate::domain::mesh::MAX_PSK_ROTATE_SECONDS)
+                            .contains(&secs)
+                        {
+                            return Err(
+                                "cluster.mesh.preshared-keys.rotate-every must be between 1h and 365d"
+                                    .to_owned(),
+                            );
+                        }
+                        secs
+                    }
+                };
+                if psk.required && !psk.enabled {
+                    return Err(
+                        "cluster.mesh.preshared-keys.required cannot be true when enabled is false"
+                            .to_owned(),
+                    );
+                }
+                Ok(Self::Wireguard(WireguardMesh {
+                    subnet: subnet.unwrap_or(defaults.subnet),
+                    port: port.unwrap_or(defaults.port),
+                    mtu: mtu.unwrap_or(defaults.mtu),
+                    psk_enabled: psk.enabled,
+                    psk_required: psk.required,
+                    psk_rotate_every_seconds: rotate_every_seconds,
+                }))
+            }
         }
     }
 }
@@ -125,12 +209,29 @@ impl From<MeshConfig> for MeshFields {
     fn from(config: MeshConfig) -> Self {
         let defaults = WireguardMesh::default();
         match config {
-            MeshConfig::Wireguard(wireguard) => Self {
-                subnet: (wireguard.subnet != defaults.subnet).then_some(wireguard.subnet),
-                port: (wireguard.port != defaults.port).then_some(wireguard.port),
-                mtu: (wireguard.mtu != defaults.mtu).then_some(wireguard.mtu),
-                interface: None,
-            },
+            MeshConfig::Wireguard(wireguard) => {
+                let psk_non_default = wireguard.psk_enabled != defaults.psk_enabled
+                    || wireguard.psk_required != defaults.psk_required
+                    || wireguard.psk_rotate_every_seconds != defaults.psk_rotate_every_seconds;
+                Self {
+                    subnet: (wireguard.subnet != defaults.subnet).then_some(wireguard.subnet),
+                    port: (wireguard.port != defaults.port).then_some(wireguard.port),
+                    mtu: (wireguard.mtu != defaults.mtu).then_some(wireguard.mtu),
+                    preshared_keys: psk_non_default.then(|| MeshPskConfig {
+                        enabled: wireguard.psk_enabled,
+                        required: wireguard.psk_required,
+                        rotate_every: (wireguard.psk_rotate_every_seconds
+                            != defaults.psk_rotate_every_seconds)
+                            .then(|| {
+                                crate::domain::config::DurationSpec(format!(
+                                    "{}s",
+                                    wireguard.psk_rotate_every_seconds
+                                ))
+                            }),
+                    }),
+                    interface: None,
+                }
+            }
             MeshConfig::Interface(interface) => Self {
                 interface: Some(interface),
                 ..Self::default()

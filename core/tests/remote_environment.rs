@@ -434,9 +434,13 @@ impl RemoteTransport for FakeNode {
                     received_bytes: 10,
                     sent_bytes: 20,
                     on_interface: true,
+                    preshared_key: false,
+                    psk_id: None,
+                    psk_rotated_at_unix_ms: None,
                 })
                 .collect(),
             guard_drift: Vec::new(),
+            psk_required: false,
         })
     }
 

@@ -16,6 +16,7 @@ const PRIVATE_KEY: &str = "private.key";
 const PUBLIC_KEY: &str = "public.key";
 const PENDING_PRIVATE_KEY: &str = "next.key";
 const PENDING_PUBLIC_KEY: &str = "next.pub";
+const PSK_DIRECTORY: &str = "psk";
 
 #[derive(Debug, Clone)]
 pub(super) struct MeshStore {
@@ -191,7 +192,7 @@ impl MeshStore {
         Ok(())
     }
 
-    /// Removes the state and both key pairs.
+    /// Removes the state, both key pairs, and all per-peer pre-shared keys.
     pub(super) fn remove_all(&self) -> Result<(), MmError> {
         for name in [
             STATE,
@@ -202,6 +203,13 @@ impl MeshStore {
         ] {
             remove(&self.path(name))?;
         }
+        let psk_dir = self.path(PSK_DIRECTORY);
+        if let Ok(entries) = fs::read_dir(&psk_dir) {
+            for entry in entries.flatten() {
+                let _removed = remove(&entry.path());
+            }
+        }
+        let _removed_dir = fs::remove_dir(&psk_dir);
         match fs::remove_dir(&self.directory) {
             Err(error)
                 if !matches!(
@@ -213,5 +221,114 @@ impl MeshStore {
             }
             _ => Ok(()),
         }
+    }
+
+    fn ensure_psk_directory(&self) -> Result<PathBuf, MmError> {
+        self.ensure_directory()?;
+        let dir = self.path(PSK_DIRECTORY);
+        fs::create_dir_all(&dir).map_err(io(format!("creating {}", dir.display())))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+                .map_err(io(format!("securing {}", dir.display())))?;
+        }
+        Ok(dir)
+    }
+
+    /// Path to the active `0600` pre-shared key file for `peer`.
+    pub(super) fn psk_path(&self, peer: &str) -> PathBuf {
+        self.path(PSK_DIRECTORY).join(format!("{peer}.key"))
+    }
+
+    /// Path to the staged `0600` pre-shared key file for `peer` during commit.
+    pub(super) fn pending_psk_path(&self, peer: &str) -> PathBuf {
+        self.path(PSK_DIRECTORY).join(format!("{peer}.next"))
+    }
+
+    /// Reads the active pre-shared key for `peer`, if present.
+    pub(super) fn read_psk(&self, peer: &str) -> Result<Option<Zeroizing<String>>, MmError> {
+        Ok(read_optional(&self.psk_path(peer))?.map(|text| Zeroizing::new(text.trim().to_owned())))
+    }
+
+    /// Reads a staged `.next` pre-shared key for `peer`, if present.
+    pub(super) fn read_pending_psk(
+        &self,
+        peer: &str,
+    ) -> Result<Option<Zeroizing<String>>, MmError> {
+        Ok(read_optional(&self.pending_psk_path(peer))?
+            .map(|text| Zeroizing::new(text.trim().to_owned())))
+    }
+
+    /// Atomically stages a new pre-shared key (`0600`, fsynced) for `peer`.
+    pub(super) fn write_pending_psk(
+        &self,
+        peer: &str,
+        psk: &Zeroizing<String>,
+    ) -> Result<(), MmError> {
+        self.ensure_psk_directory()?;
+        let line = Zeroizing::new(format!("{}\n", psk.trim()));
+        write_private(&self.pending_psk_path(peer), line.as_bytes())
+    }
+
+    /// Promotes `<peer>.next` to `<peer>.key` atomically and returns the active path.
+    pub(super) fn activate_pending_psk(&self, peer: &str) -> Result<PathBuf, MmError> {
+        let from = self.pending_psk_path(peer);
+        let to = self.psk_path(peer);
+        fs::rename(&from, &to).map_err(io(format!(
+            "activating staged pre-shared key for peer '{peer}'"
+        )))?;
+        Ok(to)
+    }
+
+    /// Removes a staged `<peer>.next` file after abort or rollback.
+    pub(super) fn discard_pending_psk(&self, peer: &str) -> Result<(), MmError> {
+        remove(&self.pending_psk_path(peer))
+    }
+
+    /// Lists peer names that currently have a staged `.next` file awaiting recovery.
+    pub(super) fn pending_psk_peers(&self) -> Result<Vec<String>, MmError> {
+        let dir = self.path(PSK_DIRECTORY);
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(source) => return Err(io(format!("reading {}", dir.display()))(source)),
+        };
+        let mut peers = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(io(format!("reading {}", dir.display())))?;
+            if let Some(name) = entry.file_name().to_str()
+                && let Some(peer) = name.strip_suffix(".next")
+            {
+                peers.push(peer.to_owned());
+            }
+        }
+        peers.sort();
+        Ok(peers)
+    }
+
+    /// Removes PSK files belonging to peers that are no longer in `keep_peers`.
+    pub(super) fn prune_peer_psks(&self, keep_peers: &[&str]) -> Result<(), MmError> {
+        let dir = self.path(PSK_DIRECTORY);
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(source) => return Err(io(format!("reading {}", dir.display()))(source)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(io(format!("reading {}", dir.display())))?;
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let peer = name
+                .strip_suffix(".key")
+                .or_else(|| name.strip_suffix(".next"));
+            if let Some(peer) = peer
+                && !keep_peers.contains(&peer)
+            {
+                remove(&entry.path())?;
+            }
+        }
+        Ok(())
     }
 }

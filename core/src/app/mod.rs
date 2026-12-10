@@ -74,7 +74,7 @@ pub use build_apply::{BuildExecutionPorts, BuildService, LocalBuild};
 pub use ca::LocalCaManager;
 pub use cluster_setup::{
     ClusterSetupDependencies, ClusterSetupRequest, ClusterSetupService, DeployKeyOrigin,
-    MeshRotationRequest, cluster_target, step_text as cluster_setup_step_text,
+    MeshRotationRequest, PskRotationOutcome, cluster_target, step_text as cluster_setup_step_text,
 };
 pub use dashboard::{DashboardQueryService, RegisteredDashboardHostSource};
 pub use deployment::{DeploymentManager, DeploymentManagerDependencies, DeploymentPlanner};

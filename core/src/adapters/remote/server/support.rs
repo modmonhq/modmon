@@ -16,6 +16,9 @@ struct Agreed {
     /// its hello, before it read the answer, has.
     offered: u16,
     client_release: String,
+    /// Whether both sides agreed to keep this session open for multiple
+    /// concurrent unary requests.
+    multiplex: bool,
 }
 
 /// A client's hello, from whatever release: what this daemon does not know

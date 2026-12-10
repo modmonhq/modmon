@@ -133,14 +133,17 @@ impl RemoteDaemon {
 
     async fn serve<R, W>(&self, reader: &mut R, writer: &mut W) -> Result<(), MmError>
     where
-        R: AsyncRead + Unpin + ?Sized,
-        W: AsyncWrite + Unpin + ?Sized,
+        R: AsyncRead + Unpin + Send + ?Sized,
+        W: AsyncWrite + Unpin + Send + ?Sized,
     {
         // Frames are read in loops that also wait for other things; the
         // reader keeps a frame that arrives in pieces.
         let reader = &mut FrameReader::new(reader);
         let session = self.authenticate_relay(reader, writer).await?;
         let agreed = self.handshake(reader, writer).await?;
+        if agreed.multiplex {
+            return self.serve_multiplexed(reader, writer, session, agreed).await;
+        }
         let Some(received) = self.receive_request(reader, writer, &agreed).await? else {
             return Ok(());
         };
@@ -229,15 +232,25 @@ impl RemoteDaemon {
                 message: "remote client expected another daemon identity".to_owned(),
             });
         }
+        let multiplex = hello
+            .capabilities
+            .iter()
+            .any(|capability| capability == crate::domain::remote::MULTIPLEX_CAPABILITY);
+        let capabilities = if multiplex {
+            vec![crate::domain::remote::MULTIPLEX_CAPABILITY.to_owned()]
+        } else {
+            Vec::new()
+        };
         write_frame(writer, &ServerFrame::Hello {
             version,
             hello: ServerHello {
                 client_nonce: hello.client_nonce, server_nonce: uuid::Uuid::new_v4(),
                 daemon_version: release.to_owned(),
                 daemon_fingerprint: self.identity.fingerprint.clone(), instance_id: self.instance_id,
+                capabilities,
             },
         }).await?;
-        Ok(Agreed { protocol: version, offered: offer.version, client_release: offer.release().to_owned() })
+        Ok(Agreed { protocol: version, offered: offer.version, client_release: offer.release().to_owned(), multiplex })
     }
 
     /// The session's one request. A request read whole is checked here;

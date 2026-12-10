@@ -162,7 +162,7 @@ pub(crate) use keys::{
 };
 pub use mesh::{
     autoscaler, cluster_networks, healer, ingress_keeper, leave_keeper, mesh_host, name_resolver,
-    node_network_status, request_leave,
+    node_network_status, psk_keeper, request_leave, rotate_mesh_psk,
 };
 pub use metrics::{container_metrics, metrics_endpoint};
 pub use providers::serve_as_host;

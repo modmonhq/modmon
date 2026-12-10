@@ -2208,7 +2208,7 @@ dependencies = [
 
 [[package]]
 name = "mm"
-version = "0.1.9"
+version = "1.2.0"
 dependencies = [
  "age",
  "argon2",
@@ -2236,6 +2236,7 @@ dependencies = [
  "hyper-util",
  "ignore",
  "listenfd",
+ "ml-kem",
  "mm-domain",
  "predicates",
  "process-wrap",
@@ -2274,7 +2275,7 @@ dependencies = [
 
 [[package]]
 name = "mm-domain"
-version = "0.1.9"
+version = "1.2.0"
 dependencies = [
  "base64 0.23.1",
  "blake3",

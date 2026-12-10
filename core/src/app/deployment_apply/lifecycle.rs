@@ -129,16 +129,124 @@ impl DeploymentService {
         selection: &WorkspaceSelection,
         expected_plan_hash: &str,
     ) -> Result<ReviewedApply, MmError> {
-        // Both plans are made again here: a refusal says it met an apply.
         let replanned = crate::app::environment::refused_at_apply;
-        let preview = self.plan(selection).await.map_err(replanned)?;
-        require_plan_hash(&preview, expected_plan_hash)?;
-        let guard = self.ports.locks.acquire(preview.target_id)?;
+        let (_, _, selected_target) = self.selected_target(selection)?;
+        let guard = self.ports.locks.acquire(selected_target.definition.id)?;
         self.reconcile_environment_artifacts()?;
-
         let plan = self.plan(selection).await.map_err(replanned)?;
         require_plan_hash(&plan, expected_plan_hash)?;
         let target = self.ports.targets.resolve_target(&plan.target_name)?;
+        self.finish_begin_reviewed(selection, plan, target, guard)
+            .await
+    }
+
+    /// Fast path for a cluster rollout whose reviewed [`DeploymentPlan`] was
+    /// already compiled and sealed on this host during `plan`. Re-checks the
+    /// invariants that could change between `plan` and `begin`; if everything
+    /// still matches, skips re-compiling every stack and opens the operation
+    /// directly. On any mismatch, falls back to [`Self::begin_reviewed`] so
+    /// the caller gets the exact drift refusal.
+    pub(super) async fn begin_reviewed_stored(
+        &self,
+        selection: &WorkspaceSelection,
+        stored_plan: &DeploymentPlan,
+    ) -> Result<ReviewedApply, MmError> {
+        let (document, environment, target) = self.selected_target(selection)?;
+        let guard = self.ports.locks.acquire(target.definition.id)?;
+        if self
+            .stored_plan_is_current(selection, &document, &environment, &target, stored_plan)
+            .await
+        {
+            return self
+                .finish_begin_reviewed(selection, stored_plan.clone(), target, guard)
+                .await;
+        }
+        drop(guard);
+        self.begin_reviewed(selection, &stored_plan.plan_hash).await
+    }
+
+    async fn stored_plan_is_current(
+        &self,
+        selection: &WorkspaceSelection,
+        document: &crate::domain::config::ConfigDocument,
+        environment: &str,
+        target: &NamedTarget,
+        stored_plan: &DeploymentPlan,
+    ) -> bool {
+        if stored_plan.project_id != document.config.project.id
+            || stored_plan.environment != environment
+            || stored_plan.target_id != target.definition.id
+            || stored_plan.target_name != target.name
+            || stored_plan.target_fingerprint != target.fingerprint
+            || validate_target(stored_plan, target).is_err()
+        {
+            return false;
+        }
+        let Ok(hash) = stored_plan.canonical_hash() else {
+            return false;
+        };
+        if hash != stored_plan.plan_hash {
+            return false;
+        }
+        if !stored_plan.stacks.iter().all(|stack| {
+            stack.artifact.generated_overlay_path.is_file()
+                && stack
+                    .artifact
+                    .compose_files
+                    .iter()
+                    .all(|path| path.is_file())
+        }) {
+            return false;
+        }
+        if super::mutation::manages_ingress(stored_plan)
+            && !stored_plan.dynamic_config.path.is_file()
+        {
+            return false;
+        }
+        let Ok(running) = self.ports.state.running_deployments_for_owner(
+            document.config.project.id,
+            environment,
+            target.definition.id,
+        ) else {
+            return false;
+        };
+        if !running.is_empty() {
+            return false;
+        }
+        let Ok(routes) = self.ports.routes.route_set(target.definition.id) else {
+            return false;
+        };
+        if routes.generation != stored_plan.expected_route_generation {
+            return false;
+        }
+        let review_selection = selection.with_release(stored_plan.release.clone());
+        let Ok(review) = self
+            .ports
+            .environments
+            .review_for_deployment(&review_selection, target)
+            .await
+        else {
+            return false;
+        };
+        if review.digest() != stored_plan.environment_review.digest() {
+            return false;
+        }
+        let Some(reviewed_scheduler) = stored_plan.scheduler_reconciliation.as_ref() else {
+            return false;
+        };
+        matches!(
+            self.scheduler_reconciliation(selection, stored_plan),
+            Ok((_, current)) if &current == reviewed_scheduler
+        )
+    }
+
+    async fn finish_begin_reviewed(
+        &self,
+        selection: &WorkspaceSelection,
+        plan: DeploymentPlan,
+        target: NamedTarget,
+        guard: Box<dyn crate::app::ports::TargetOperationLockGuard>,
+    ) -> Result<ReviewedApply, MmError> {
         validate_target(&plan, &target)?;
         self.require_runtime(&plan).await?;
         self.planner.check_prerequisites(selection).await?;

@@ -38,6 +38,8 @@ fn mesh() -> Result<MeshState, String> {
                 public_key: if node == 2 { "E" } else { "I" }.repeat(43) + "=",
                 endpoint: format!("203.0.113.{node}:51820"),
                 allowed_ips: vec![format!("10.90.0.{node}/32").parse::<Ipv4Cidr>()?],
+                psk_id: None,
+                psk_rotated_at_unix_ms: None,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -48,6 +50,9 @@ fn mesh() -> Result<MeshState, String> {
         port: 51820,
         mtu: 1420,
         peers,
+        psk_enabled: None,
+        psk_required: false,
+        psk_rotate_every_seconds: None,
     })
 }
 

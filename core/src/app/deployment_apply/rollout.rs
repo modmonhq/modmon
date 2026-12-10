@@ -50,7 +50,7 @@ pub(super) struct RunningRollout {
     pub(super) operation_id: OperationId,
     pub(super) plan: DeploymentPlan,
     pub(super) target: NamedTarget,
-    _guard: Box<dyn crate::app::ports::TargetOperationLockGuard>,
+    _guard: Arc<dyn crate::app::ports::TargetOperationLockGuard>,
 }
 
 impl DeploymentService {
@@ -62,12 +62,33 @@ impl DeploymentService {
         selection: &WorkspaceSelection,
         expected_plan_hash: &str,
     ) -> Result<(), MmError> {
+        let reviewed = self.begin_reviewed(selection, expected_plan_hash).await?;
+        self.prepare_begun_rollout(selection, reviewed).await
+    }
+
+    /// Opens the operation for a rollout whose [`DeploymentPlan`] was already
+    /// compiled and sealed on this host during planning, avoiding a duplicate
+    /// full plan pass when no host state drifted.
+    pub async fn begin_rollout_with_plan(
+        &self,
+        selection: &WorkspaceSelection,
+        stored_plan: &DeploymentPlan,
+    ) -> Result<(), MmError> {
+        let reviewed = self.begin_reviewed_stored(selection, stored_plan).await?;
+        self.prepare_begun_rollout(selection, reviewed).await
+    }
+
+    async fn prepare_begun_rollout(
+        &self,
+        selection: &WorkspaceSelection,
+        reviewed: ReviewedApply,
+    ) -> Result<(), MmError> {
         let ReviewedApply {
             plan,
             target,
             operation,
             guard: _guard,
-        } = self.begin_reviewed(selection, expected_plan_hash).await?;
+        } = reviewed;
         let prepared: Result<(), MmError> = async {
             self.record_phase(operation.id, OperationPhase::Validate)?;
             self.record_phase(operation.id, OperationPhase::Apply)?;
@@ -299,7 +320,14 @@ impl DeploymentService {
         plan_hash: &str,
     ) -> Result<Option<RunningRollout>, MmError> {
         let (document, environment, target) = self.selected_target(selection)?;
-        let guard = self.ports.locks.acquire(target.definition.id)?;
+        let guard: Arc<dyn crate::app::ports::TargetOperationLockGuard> = match &self.prepared {
+            Some(prepared) => {
+                prepared.acquire_rollout_lock(target.definition.id, plan_hash, || {
+                    self.ports.locks.acquire(target.definition.id)
+                })?
+            }
+            None => Arc::from(self.ports.locks.acquire(target.definition.id)?),
+        };
         let running = self
             .ports
             .state

@@ -3,12 +3,15 @@
 //! the rollout finishes or rolls back. Each step still publishes and
 //! disposes of its own files.
 
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::app::ports::TargetOperationLockGuard;
 use crate::domain::environment::CompiledEnvironmentBundle;
 use crate::domain::runtime::RegistryCredential;
+use crate::domain::target::TargetId;
 
 /// How long a rollout's environment is kept after its last step.
 const IDLE: Duration = Duration::from_secs(10 * 60);
@@ -23,10 +26,13 @@ pub struct EnvironmentMaterial {
 
 type Entry = (OperationId, Instant, Arc<EnvironmentMaterial>);
 
-/// The environments of the rollouts in progress on a node.
+/// The environments of the rollouts in progress on a node, and the shared
+/// target-lock handles that allow concurrent stack steps of the same rollout
+/// to run side by side without contending on the OS target lock.
 #[derive(Default)]
 pub struct PreparedEnvironments {
     entries: Mutex<Vec<Entry>>,
+    rollout_locks: Mutex<HashMap<(TargetId, String), Weak<dyn TargetOperationLockGuard>>>,
 }
 
 impl std::fmt::Debug for PreparedEnvironments {
@@ -87,6 +93,29 @@ impl PreparedEnvironments {
         if let Ok(mut entries) = self.entries.lock() {
             entries.retain(|(kept, _, _)| *kept != operation);
         }
+    }
+
+    /// Reuses an active target-lock guard held by another concurrent step of
+    /// the same `(target_id, plan_hash)` rollout, or acquires a fresh OS lock
+    /// when none is currently held.
+    pub fn acquire_rollout_lock(
+        &self,
+        target_id: TargetId,
+        plan_hash: &str,
+        acquire: impl FnOnce() -> Result<Box<dyn TargetOperationLockGuard>, MmError>,
+    ) -> Result<Arc<dyn TargetOperationLockGuard>, MmError> {
+        let key = (target_id, plan_hash.to_owned());
+        let mut locks = self
+            .rollout_locks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        locks.retain(|_, weak| weak.strong_count() > 0);
+        if let Some(existing) = locks.get(&key).and_then(Weak::upgrade) {
+            return Ok(existing);
+        }
+        let guard: Arc<dyn TargetOperationLockGuard> = Arc::from(acquire()?);
+        locks.insert(key, Arc::downgrade(&guard));
+        Ok(guard)
     }
 }
 

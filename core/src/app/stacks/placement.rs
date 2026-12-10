@@ -48,6 +48,34 @@ pub(crate) struct PlacementNotes {
     pub outside_host_namespace: Vec<String>,
 }
 
+impl PlacementNotes {
+    /// Merges one stack's placement notes into `self` in deterministic order.
+    pub(crate) fn merge(&mut self, other: Self) {
+        let Self {
+            projects,
+            elsewhere,
+            dropped_dependencies,
+            restart_defaults,
+            shared_volumes,
+            config_files,
+            user_ids,
+            scaled,
+            health,
+            outside_host_namespace,
+        } = other;
+        self.projects.extend(projects);
+        self.elsewhere.extend(elsewhere);
+        self.dropped_dependencies.extend(dropped_dependencies);
+        self.restart_defaults.extend(restart_defaults);
+        self.shared_volumes.extend(shared_volumes);
+        self.config_files.extend(config_files);
+        self.user_ids.extend(user_ids);
+        self.scaled.extend(scaled);
+        self.health.extend(health);
+        self.outside_host_namespace.extend(outside_host_namespace);
+    }
+}
+
 /// A service of the node that does not run one container on each of its
 /// nodes, as its configuration says.
 #[derive(Debug, Clone, PartialEq, Eq)]

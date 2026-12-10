@@ -277,3 +277,125 @@ pub fn check_pull_layers(
     }
     Ok(())
 }
+
+/// The planned `after:` edges restricted to stacks present in `stages`,
+/// preserving transitive edges across omitted stacks.
+#[must_use]
+pub fn planned_after(
+    stages: &[RolloutStage],
+    after: &BTreeMap<String, BTreeSet<String>>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let planned = stages
+        .iter()
+        .map(|stage| stage.stack.as_str())
+        .collect::<BTreeSet<_>>();
+    let reachable = transitive_after(after);
+    let mut map = BTreeMap::new();
+    for stage in stages {
+        let deps = reachable
+            .get(&stage.stack)
+            .into_iter()
+            .flatten()
+            .filter(|dep| *dep != &stage.stack && planned.contains(dep.as_str()))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        if !deps.is_empty() {
+            map.insert(stage.stack.clone(), deps);
+        }
+    }
+    map
+}
+
+/// Checks `planned` (`ClusterRollout::after`) against `stages` and this node's
+/// `after:` order.
+pub fn check_after(
+    concurrent_stages: bool,
+    planned: &BTreeMap<String, BTreeSet<String>>,
+    stages: &[RolloutStage],
+    after: &BTreeMap<String, BTreeSet<String>>,
+) -> Result<(), String> {
+    if !concurrent_stages {
+        if !planned.is_empty() {
+            return Err(
+                "the cluster plan carries `after:` edges without concurrent stages".to_owned(),
+            );
+        }
+        return Ok(());
+    }
+    let stage_names = stages
+        .iter()
+        .map(|stage| stage.stack.as_str())
+        .collect::<BTreeSet<_>>();
+    for (stack, deps) in planned {
+        if !stage_names.contains(stack.as_str()) {
+            return Err(format!(
+                "the cluster plan's `after:` map names unknown stack '{stack}'"
+            ));
+        }
+        for dep in deps {
+            if !stage_names.contains(dep.as_str()) || dep == stack {
+                return Err(format!(
+                    "the cluster plan's `after:` map has invalid dependency '{dep}' for '{stack}'"
+                ));
+            }
+        }
+    }
+    let expected = planned_after(stages, after);
+    for (stack, required) in &expected {
+        let listed = planned.get(stack);
+        for dep in required {
+            if !listed.is_some_and(|set| set.contains(dep)) {
+                return Err(format!(
+                    "the cluster plan omits `after:` dependency '{dep}' for stack '{stack}'"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Populates capability-gated fields on `rollout` based on what each node's
+/// `mmd` advertises in `nodes`.
+pub(super) fn plan_for_daemons(
+    rollout: &mut super::ClusterRollout,
+    nodes: &[super::NodeSteps],
+    after: &BTreeMap<String, BTreeSet<String>>,
+) {
+    rollout.older_nodes = nodes
+        .iter()
+        .filter(|node| !super::knows_newer_steps(&node.steps))
+        .map(|node| (node.node.clone(), node.daemon_version.clone()))
+        .collect();
+    let newer = rollout.older_nodes.is_empty();
+    let batched = newer
+        && nodes
+            .iter()
+            .all(|node| super::knows_batched_waves(&node.steps));
+    let pull_stacks = newer
+        && nodes
+            .iter()
+            .all(|node| super::knows_pull_stacks(&node.steps));
+    let concurrent = pull_stacks
+        && nodes
+            .iter()
+            .all(|node| super::knows_concurrent_stacks(&node.steps));
+    let pull_layers = pull_layers_of(&rollout.stages, after);
+    if pull_layers.is_empty() {
+        rollout.pull_first = newer && !rollout.stages.is_empty();
+        rollout.pull_layers = Vec::new();
+    } else {
+        rollout.pull_first = false;
+        rollout.pull_layers = if pull_stacks { pull_layers } else { Vec::new() };
+    }
+    rollout.waves = if newer {
+        waves_of_with(&rollout.stages, after, batched)
+    } else {
+        Vec::new()
+    };
+    rollout.concurrent_stages = concurrent && rollout.stages.len() > 1;
+    rollout.after = if rollout.concurrent_stages {
+        planned_after(&rollout.stages, after)
+    } else {
+        BTreeMap::new()
+    };
+}

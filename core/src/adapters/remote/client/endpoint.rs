@@ -62,6 +62,23 @@ impl SshEndpoint {
             ),
             _ => None,
         };
+        // When cross-command connection reuse is enabled (`reuse.directory().is_some()`)
+        // but this key cannot be persisted across commands (for example
+        // `MM_SSH_KEY` in CI, or an encrypted key file not managed by mm),
+        // keep one process-scoped ControlMaster per host for the lifetime of
+        // this transport (never for `ClientKey::Only` agent sessions).
+        let ephemeral = if kept.is_none()
+            && reuse.directory().is_some()
+            && matches!(key, ClientKey::Default(_))
+        {
+            reuse::EphemeralControl::create().map(std::sync::Arc::new)
+        } else {
+            None
+        };
+        let inline_key_file = match &identity {
+            Some(IdentitySource::Inline(key)) => Some(std::sync::Arc::new(private_key_file(key)?)),
+            _ => None,
+        };
         Ok(Self {
             subject,
             host,
@@ -71,12 +88,16 @@ impl SshEndpoint {
             user: user.clone(),
             host_key,
             identity,
+            inline_key_file,
             agent_key: matches!(key, ClientKey::Only(_)),
             daemon_fingerprint: daemon_fingerprint.clone().ok_or_else(|| MmError::Security {
                 message: "SSH target has no enrolled daemon fingerprint; update the target before remote use"
                     .to_owned(),
             })?,
             kept,
+            ephemeral,
+            connect_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+            multiplex: std::sync::Arc::new(tokio::sync::Mutex::new(MultiplexSlot::Empty)),
             keys: keys.clone(),
         })
     }
@@ -102,9 +123,14 @@ impl SshEndpoint {
                 None
             }
             Some(IdentitySource::Inline(key)) => {
-                let file = private_key_file(key)?;
-                command.arg("-i").arg(file.path());
-                Some(file)
+                if let Some(shared) = &self.inline_key_file {
+                    command.arg("-i").arg(shared.path());
+                    None
+                } else {
+                    let file = private_key_file(key)?;
+                    command.arg("-i").arg(file.path());
+                    Some(file)
+                }
             }
             None => None,
         };

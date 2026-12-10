@@ -129,18 +129,8 @@ impl ConnectionReuse {
         )
         .to_hex()[..16]
             .to_owned();
+        let directory = resolve_socket_directory(directory, &name)?;
         let socket = directory.join(&name);
-        if socket.as_os_str().len() > SOCKET_PATH_LIMIT {
-            tracing::debug!(
-                socket = %socket.display(),
-                "the mm home is too deep for a connection socket; connecting anew every time"
-            );
-            return None;
-        }
-        if let Err(error) = private_directory(directory) {
-            tracing::debug!(%error, "connections are not kept");
-            return None;
-        }
         Some(KeptConnection {
             socket,
             owner: directory.join(format!("{name}.{OWNER_EXTENSION}")),
@@ -233,6 +223,83 @@ fn turned_off(value: Option<&str>) -> bool {
             .iter()
             .any(|off| value.trim().eq_ignore_ascii_case(off))
     })
+}
+
+/// Validates `preferred` for a persistent kept socket. When `preferred/<name>`
+/// exceeds the Unix `sun_path` limit, returns `None` so callers fall back to
+/// process-scoped [`EphemeralControl`] without leaking persistent sockets
+/// outside `run_directory`.
+fn resolve_socket_directory(preferred: &Path, name: &str) -> Option<PathBuf> {
+    if preferred.join(name).as_os_str().len() > SOCKET_PATH_LIMIT {
+        tracing::debug!(
+            socket = %preferred.join(name).display(),
+            "connection socket path exceeds platform limit; falling back"
+        );
+        return None;
+    }
+    match private_directory(preferred) {
+        Ok(()) => Some(preferred.to_path_buf()),
+        Err(error) => {
+            tracing::debug!(%error, "connections are not kept");
+            None
+        }
+    }
+}
+
+/// A process-scoped OpenSSH `ControlMaster` socket used when cross-command
+/// connection reuse is unavailable (for example `MM_SSH_KEY` in CI or agent
+/// keys). Lives only as long as the `SshRemoteTransport` and closes on drop.
+#[derive(Debug)]
+pub(super) struct EphemeralControl {
+    _dir: tempfile::TempDir,
+    socket: PathBuf,
+}
+
+impl EphemeralControl {
+    pub(super) fn create() -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempfile::Builder::new()
+                .prefix("mm-ssh-")
+                .tempdir_in(std::env::temp_dir())
+                .ok()?;
+            let _chmod =
+                std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700));
+            let socket = dir.path().join("m");
+            if socket.as_os_str().len() > SOCKET_PATH_LIMIT {
+                return None;
+            }
+            Some(Self { _dir: dir, socket })
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    pub(super) fn options(&self) -> [String; 3] {
+        [
+            "ControlMaster=auto".to_owned(),
+            format!("ControlPath={}", self.socket.display()),
+            "ControlPersist=60".to_owned(),
+        ]
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.socket.exists()
+    }
+
+    pub(super) fn close(&self) {
+        let owner = self.socket.with_extension(OWNER_EXTENSION);
+        close(&self.socket, &owner);
+    }
+}
+
+impl Drop for EphemeralControl {
+    fn drop(&mut self) {
+        self.close();
+    }
 }
 
 /// One host's kept connection: the socket OpenSSH shares it through.

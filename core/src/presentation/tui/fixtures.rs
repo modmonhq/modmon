@@ -502,6 +502,9 @@ fn checked_nodes() -> Result<Vec<crate::presentation::tui::NodeLine>, serde_json
         received_bytes: 0,
         sent_bytes: 0,
         on_interface: true,
+        preshared_key: false,
+        psk_id: None,
+        psk_rotated_at_unix_ms: None,
     };
     ["app-1", "app-2", "app-3"]
         .into_iter()

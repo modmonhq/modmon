@@ -15,6 +15,10 @@ use serde_yaml_ng::{Mapping, Value};
 /// The first Docker Engine major release that honours `start_interval`.
 pub const START_INTERVAL_DOCKER_MAJOR: u64 = 25;
 
+/// The first Podman release (`major.minor`) whose Docker-compatible API
+/// honours `start_interval`.
+pub const START_INTERVAL_PODMAN_VERSION: (u64, u64) = (5, 4);
+
 /// How often a starting container is probed.
 pub const START_INTERVAL: &str = "1s";
 
@@ -26,16 +30,25 @@ const DEFAULT_RETRIES: u64 = 3;
 /// (`Docker version 27.3.1, build abc1234`).
 #[must_use]
 pub fn docker_probes_at_start(version: &str) -> bool {
+    parse_major_minor(version).is_some_and(|(major, _)| major >= START_INTERVAL_DOCKER_MAJOR)
+}
+
+/// Whether a Podman engine of `version` probes at `start_interval` over its
+/// Docker-compatible API (`5.4.0` or `podman version 5.4.0`).
+#[must_use]
+pub fn podman_probes_at_start(version: &str) -> bool {
+    parse_major_minor(version).is_some_and(|ver| ver >= START_INTERVAL_PODMAN_VERSION)
+}
+
+fn parse_major_minor(version: &str) -> Option<(u64, u64)> {
     version
         .split(|character: char| character.is_whitespace() || character == ',')
         .map(|word| word.trim_start_matches('v'))
         .find_map(|word| {
             let (major, rest) = word.split_once('.')?;
             let minor = rest.split(['.', '-', '+']).next()?;
-            minor.parse::<u64>().ok()?;
-            major.parse::<u64>().ok()
+            Some((major.parse::<u64>().ok()?, minor.parse::<u64>().ok()?))
         })
-        .is_some_and(|major| major >= START_INTERVAL_DOCKER_MAJOR)
 }
 
 /// The `healthcheck` keys to add to each service of a stack whose Compose
@@ -130,4 +143,24 @@ fn compose_duration(text: &str) -> Option<Duration> {
         rest = next;
     }
     Some(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn podman_and_docker_start_probe_versions() {
+        assert!(docker_probes_at_start(
+            "Docker version 27.3.1, build abc1234"
+        ));
+        assert!(docker_probes_at_start("25.0.0"));
+        assert!(!docker_probes_at_start("24.0.9"));
+
+        assert!(podman_probes_at_start("podman version 5.4.0"));
+        assert!(podman_probes_at_start("podman version 5.8.1"));
+        assert!(podman_probes_at_start("6.0.0"));
+        assert!(!podman_probes_at_start("podman version 5.3.9"));
+        assert!(!podman_probes_at_start("4.9.5"));
+    }
 }

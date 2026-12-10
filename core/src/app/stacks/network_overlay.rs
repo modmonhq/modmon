@@ -447,10 +447,18 @@ fn drain_labels(
     labels: &BTreeMap<String, String>,
     services: &mut BTreeMap<String, GeneratedService>,
 ) -> Result<(), MmError> {
+    let env_drain = input
+        .document
+        .config
+        .environments
+        .get(input.environment)
+        .and_then(|environment| environment.deploy.as_ref())
+        .and_then(|deploy| deploy.drain.as_ref());
     for managed in input.managed_services {
         let drain = service_config(input.document, &managed.module, &managed.service)?
             .drain
-            .as_ref();
+            .as_ref()
+            .or(env_drain);
         if let Some(drain) = drain {
             services
                 .entry(managed.service.clone())

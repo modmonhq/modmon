@@ -485,9 +485,12 @@ impl RemoteTransport for SshRemoteTransport {
     }
 
     fn close_kept_connection(&self) {
-        if let Some(kept) = &self.endpoint.kept {
-            kept.close();
+        if let Ok(mut slot) = self.endpoint.multiplex.try_lock()
+            && let MultiplexSlot::Connected(session) = std::mem::take(&mut *slot)
+        {
+            session.close();
         }
+        self.endpoint.close_sharing();
     }
 
     async fn restart(

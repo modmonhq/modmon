@@ -59,6 +59,17 @@
           "maximum": 65535,
           "minimum": 0
         },
+        "preshared-keys": {
+          "description": "Automatic per-pair WireGuard pre-shared keys and scheduled rotation.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MeshPskConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "subnet": {
           "description": "The WireGuard mesh's address range. Default `10.90.0.0/24`.",
           "anyOf": [
@@ -68,6 +79,30 @@
             {
               "type": "null"
             }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "MeshPskConfig": {
+      "description": "Optional `cluster.mesh.preshared-keys` settings for automatic per-pair\nWireGuard pre-shared keys and scheduled post-quantum rotation.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Automatically onboard and rotate per-pair pre-shared keys on `mmd`.\nDefault `true`.",
+          "type": "boolean",
+          "default": true
+        },
+        "required": {
+          "description": "Require every peer pair to carry an active pre-shared key in\n`mm target mesh status`. Default `false`.",
+          "type": "boolean",
+          "default": false
+        },
+        "rotate-every": {
+          "description": "How often `mmd` rotates each pair's pre-shared key automatically, such\nas `7d` or `30d`. Default `7d`; between `1h` and `365d`.",
+          "type": [
+            "string",
+            "null"
           ]
         }
       },

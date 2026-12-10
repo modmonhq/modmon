@@ -95,6 +95,7 @@ impl LeaveKeeper {
     /// side.
     pub async fn run(self: Arc<Self>) {
         loop {
+            let mut next_wake = LOOK;
             match self.records() {
                 Ok(records) => {
                     for record in records {
@@ -106,38 +107,54 @@ impl LeaveKeeper {
                         if !self.directory.join(record.file_name()).exists() {
                             continue;
                         }
-                        if record.stage(now_unix_ms()) == LeaveStage::Stopping {
+                        let now = now_unix_ms();
+                        if record.stage(now) == LeaveStage::Stopping {
                             self.mark_stopping(&record.id, true);
                             drop(turn);
                             tokio::spawn(Arc::clone(&self).finish(record));
                             continue;
                         }
-                        if let Err(error) = self.advance(record) {
-                            tracing::warn!(%error, "a leaving container could not go on");
+                        match self.advance(record) {
+                            Ok(Some(wait)) => next_wake = next_wake.min(wait),
+                            Ok(None) => {}
+                            Err(error) => {
+                                tracing::warn!(%error, "a leaving container could not go on");
+                            }
                         }
                     }
                 }
                 Err(error) => tracing::warn!(%error, "cannot read the leaving containers"),
             }
-            // The next look comes soon; a new leave comes at once.
+            // The next look comes at the earliest drain deadline (or LOOK);
+            // a new leave wakes immediately.
             tokio::select! {
                 () = self.changed.notified() => {}
-                () = tokio::time::sleep(LOOK) => {}
+                () = tokio::time::sleep(next_wake) => {}
             }
         }
     }
 
-    /// One look at one leave that is not stopping yet.
-    fn advance(&self, mut record: LeaveRecord) -> Result<(), MmError> {
+    /// One look at one leave that is not stopping yet. Returns how soon to
+    /// check again when the container is draining and will stop sooner than
+    /// `LOOK`.
+    fn advance(&self, mut record: LeaveRecord) -> Result<Option<Duration>, MmError> {
         self.names.mark_leaving(std::slice::from_ref(&record.id));
         let now = now_unix_ms();
         match record.stage(now) {
             LeaveStage::Marked if self.names.leave_confirmed(&record.id) => {
                 tracing::info!(container = %record.name, "every node confirmed that the container is leaving; it drains now");
                 record.confirmed_unix_ms = Some(now);
-                self.save(&record)
+                self.save(&record)?;
+                if record.drain_ms == 0 {
+                    return Ok(Some(Duration::ZERO));
+                }
+                Ok(Some(Duration::from_millis(record.drain_ms).min(LOOK)))
             }
-            LeaveStage::Marked | LeaveStage::Draining { .. } | LeaveStage::Stopping => Ok(()),
+            LeaveStage::Draining { until_unix_ms } => {
+                let remaining = u64::try_from(until_unix_ms.saturating_sub(now)).unwrap_or(0);
+                Ok(Some(Duration::from_millis(remaining).min(LOOK)))
+            }
+            LeaveStage::Marked | LeaveStage::Stopping => Ok(None),
         }
     }
 

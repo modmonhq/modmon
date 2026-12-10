@@ -17,6 +17,13 @@ use crate::domain::repo_target::{Ipv4Cidr, WireguardMesh};
 #[path = "mesh/guard.rs"]
 mod guard;
 pub use guard::{MESH_FORWARD_CHAIN, MESH_INPUT_CHAIN, MeshGuard};
+#[path = "mesh/psk.rs"]
+mod psk;
+pub use psk::{
+    DEFAULT_PSK_ROTATE_SECONDS, MAX_PSK_ROTATE_SECONDS, MIN_PSK_ROTATE_SECONDS, PSK_EXCHANGE_PORT,
+    PskDerivation, derive_pair_psk, is_psk_initiator, psk_due_for_rotation, psk_id,
+    validate_preshared_key,
+};
 #[path = "mesh/status.rs"]
 mod status;
 pub use status::{
@@ -48,7 +55,8 @@ pub struct MeshMember {
     pub routed: Vec<Ipv4Cidr>,
 }
 
-/// One peer as a node holds it.
+/// One peer as a node holds it. Never carries a raw pre-shared key; only the
+/// non-secret `psk_id` fingerprint and rotation timestamp are stored here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct MeshPeer {
@@ -59,6 +67,12 @@ pub struct MeshPeer {
     pub endpoint: String,
     /// The peer's mesh address and every prefix routed to it.
     pub allowed_ips: Vec<Ipv4Cidr>,
+    /// Non-secret 16-hex-character BLAKE3 fingerprint of the active pair PSK.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub psk_id: Option<String>,
+    /// Unix timestamp in milliseconds when this pair's PSK was last set/rotated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub psk_rotated_at_unix_ms: Option<i64>,
 }
 
 /// A peer in a plan: as [`MeshPeer`], except that the key of a node that has
@@ -80,6 +94,8 @@ impl PlannedPeer {
             public_key: self.public_key.clone()?,
             endpoint: self.endpoint.clone(),
             allowed_ips: self.allowed_ips.clone(),
+            psk_id: None,
+            psk_rotated_at_unix_ms: None,
         })
     }
 }
@@ -154,6 +170,16 @@ pub struct MeshState {
     pub port: u16,
     pub mtu: u16,
     pub peers: Vec<MeshPeer>,
+    /// Automatic per-pair PSK onboarding and cron rotation (`None` or
+    /// `Some(true)` = enabled; `Some(false)` = disabled).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub psk_enabled: Option<bool>,
+    /// Require every peer pair to carry an active pre-shared key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub psk_required: bool,
+    /// Automatic PSK rotation cadence in seconds; defaults to `DEFAULT_PSK_ROTATE_SECONDS`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub psk_rotate_every_seconds: Option<u64>,
 }
 
 impl MeshState {
@@ -182,7 +208,24 @@ impl MeshState {
             port: mesh.port,
             mtu: mesh.mtu,
             peers,
+            psk_enabled: (!mesh.psk_enabled).then_some(false),
+            psk_required: mesh.psk_required,
+            psk_rotate_every_seconds: (mesh.psk_rotate_every_seconds != DEFAULT_PSK_ROTATE_SECONDS)
+                .then_some(mesh.psk_rotate_every_seconds),
         }
+    }
+
+    /// Whether automatic PSK onboarding and rotation are enabled on this node.
+    #[must_use]
+    pub fn psk_auto_enabled(&self) -> bool {
+        self.psk_enabled.unwrap_or(true)
+    }
+
+    /// Effective PSK rotation cadence in seconds.
+    #[must_use]
+    pub fn psk_rotation_seconds(&self) -> u64 {
+        self.psk_rotate_every_seconds
+            .unwrap_or(DEFAULT_PSK_ROTATE_SECONDS)
     }
 
     /// The mesh subnet this interface is in.

@@ -63,6 +63,106 @@ impl crate::app::ports::ProjectInitialization for InitializedConfigDocument {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ConfigLoader;
 
+/// Lightweight metadata fingerprint of `.config/mm.yaml`, its split files,
+/// and `.config/mm.overrides.yaml` so repeated loads in one CLI invocation
+/// reuse the parsed document while any file edit invalidates immediately.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileStamp {
+    path: PathBuf,
+    exists: bool,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+fn stamp_path(path: &Path) -> Option<FileStamp> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return None;
+            }
+            #[cfg(unix)]
+            let (ino, ctime_nsec) = {
+                use std::os::unix::fs::MetadataExt;
+                (metadata.ino(), metadata.ctime().saturating_mul(1_000_000_000).saturating_add(metadata.ctime_nsec()))
+            };
+            Some(FileStamp {
+                path: path.to_path_buf(),
+                exists: true,
+                len: metadata.len(),
+                modified: metadata.modified().ok(),
+                #[cfg(unix)]
+                ino,
+                #[cfg(unix)]
+                ctime_nsec,
+            })
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(FileStamp {
+            path: path.to_path_buf(),
+            exists: false,
+            len: 0,
+            modified: None,
+            #[cfg(unix)]
+            ino: 0,
+            #[cfg(unix)]
+            ctime_nsec: 0,
+        }),
+        Err(_) => None,
+    }
+}
+
+fn config_stamps(anchor: &Path) -> Option<Vec<FileStamp>> {
+    let mut stamps = Vec::new();
+    stamps.push(stamp_path(anchor)?);
+    stamps.push(stamp_path(&anchor.with_file_name("mm.overrides.yaml"))?);
+    let split_dir = anchor.with_file_name("mm");
+    stamps.push(stamp_path(&split_dir)?);
+    if split_dir.is_dir() {
+        let entries = fs::read_dir(&split_dir).ok()?;
+        let mut children = Vec::new();
+        for entry in entries {
+            children.push(entry.ok()?.path());
+        }
+        children.sort();
+        for child in children {
+            stamps.push(stamp_path(&child)?);
+        }
+    }
+    Some(stamps)
+}
+
+type CachedDocumentEntry = (Vec<FileStamp>, ConfigDocument);
+type DocumentCacheMap = std::collections::HashMap<PathBuf, CachedDocumentEntry>;
+
+static DOCUMENT_CACHE: std::sync::OnceLock<std::sync::Mutex<DocumentCacheMap>> =
+    std::sync::OnceLock::new();
+
+fn cached_document(anchor: &Path) -> Option<ConfigDocument> {
+    let stamps = config_stamps(anchor)?;
+    let cache = DOCUMENT_CACHE
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let guard = cache.lock().ok()?;
+    let (recorded, document) = guard.get(anchor)?;
+    (*recorded == stamps).then(|| document.clone())
+}
+
+fn remember_document(anchor: &Path, document: &ConfigDocument) {
+    let Some(stamps) = config_stamps(anchor) else {
+        return;
+    };
+    let cache = DOCUMENT_CACHE
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 16 && !guard.contains_key(anchor) {
+            guard.clear();
+        }
+        guard.insert(anchor.to_path_buf(), (stamps, document.clone()));
+    }
+}
+
 impl ConfigLoader {
     pub fn discover(&self, start: &Path) -> Result<PathBuf, MmError> {
         let absolute_start = if start.is_absolute() {
@@ -102,12 +202,15 @@ impl ConfigLoader {
     }
 
     pub fn load(&self, path: &Path) -> Result<ConfigDocument, MmError> {
-        let _phase = crate::app::timing::phase("config.load");
         ensure_no_symlink_components(path)?;
         let path = dunce::canonicalize(path).map_err(|source| MmError::ConfigRead {
             path: path.to_path_buf(),
             source,
         })?;
+        if let Some(cached) = cached_document(&path) {
+            return Ok(cached);
+        }
+        let _phase = crate::app::timing::phase("config.load");
         let valid_location = path.file_name().is_some_and(|name| name == "mm.yaml")
             && path
                 .parent()
@@ -167,13 +270,14 @@ impl ConfigLoader {
         let mut document = ConfigDocument {
             config,
             root,
-            path,
+            path: path.clone(),
             sources,
             source_hash,
             unknown_keys,
         };
         crate::app::development_units::mark(&mut document);
         crate::app::unknown_keys::report(&document.unknown_keys);
+        remember_document(&path, &document);
         Ok(document)
     }
 

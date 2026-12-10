@@ -281,7 +281,12 @@ fn mesh(address: Ipv4Addr, peer: &str, peer_address: Ipv4Addr) -> MeshState {
                     prefix: 24,
                 },
             ],
+            psk_id: None,
+            psk_rotated_at_unix_ms: None,
         }],
+        psk_enabled: None,
+        psk_required: false,
+        psk_rotate_every_seconds: None,
     }
 }
 

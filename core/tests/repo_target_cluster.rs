@@ -74,6 +74,7 @@ fn a_target_with_only_nodes_is_a_cluster_with_defaults() -> Result<(), Box<dyn s
             subnet: "10.90.0.0/24".parse()?,
             port: 51820,
             mtu: 1420,
+            ..WireguardMesh::default()
         })
     );
     assert_eq!(target.cluster.mesh.interface(), MESH_INTERFACE);
@@ -110,6 +111,7 @@ fn a_cluster_that_sets_every_key_parses_and_round_trips() -> Result<(), Box<dyn 
             subnet: "10.77.0.0/24".parse()?,
             port: 51900,
             mtu: 1380,
+            ..WireguardMesh::default()
         })
     );
     assert_eq!(target.cluster.networks.to_string(), "10.200.0.0/16");
@@ -157,6 +159,7 @@ fn defaults_are_left_out_of_the_written_config() -> Result<(), Box<dyn std::erro
             subnet: "10.90.0.0/24".parse()?,
             port: 51820,
             mtu: 1380,
+            ..WireguardMesh::default()
         })
     );
 
@@ -434,6 +437,7 @@ fn invalid_cluster_settings_are_rejected_with_the_reason() {
                 },
                 port: 0,
                 mtu: 1420,
+                ..WireguardMesh::default()
             });
         },
         "cluster.mesh.port must be between 1 and 65535",
@@ -447,6 +451,7 @@ fn invalid_cluster_settings_are_rejected_with_the_reason() {
                 },
                 port: 51820,
                 mtu: 576,
+                ..WireguardMesh::default()
             });
         },
         "cluster.mesh.mtu 576 must be between 1280 and 9000",
@@ -748,5 +753,35 @@ fn cidr_parsing_overlap_and_host_addresses() -> Result<(), String> {
     assert!(!narrow.is_host(Ipv4Addr::new(10, 77, 0, 0)), "network");
     assert!(!narrow.is_host(Ipv4Addr::new(10, 77, 0, 255)), "broadcast");
     assert!(!narrow.is_host(Ipv4Addr::new(10, 78, 0, 1)), "outside");
+    Ok(())
+}
+
+#[test]
+fn mesh_preshared_keys_config_validates_and_rejects_bad_combinations()
+-> Result<(), Box<dyn std::error::Error>> {
+    let valid = parse(&format!(
+        "{NODES}cluster:\n  mesh:\n    preshared-keys: {{enabled: true, required: true, rotate-every: 14d}}\n"
+    ))?;
+    valid.validate("production")?;
+    let round_trip = parse(&serde_yaml_ng::to_string(&valid)?)?;
+    assert_eq!(round_trip, valid);
+
+    // required: true with enabled: false is refused at parse time.
+    let contradictory = parse(&format!(
+        "{NODES}cluster:\n  mesh:\n    preshared-keys: {{enabled: false, required: true}}\n"
+    ));
+    assert!(contradictory.is_err());
+
+    // rotate-every below 1h is refused at parse time.
+    let too_fast = parse(&format!(
+        "{NODES}cluster:\n  mesh:\n    preshared-keys: {{rotate-every: 5m}}\n"
+    ));
+    assert!(too_fast.is_err());
+
+    // preshared-keys under cluster.mesh.interface is refused.
+    let on_interface = parse(
+        "nodes:\n  - {name: app-1, host: 203.0.113.11, private-address: 10.77.0.1}\ncluster:\n  mesh:\n    interface: eth1\n    preshared-keys: {enabled: true}\n",
+    );
+    assert!(on_interface.is_err());
     Ok(())
 }

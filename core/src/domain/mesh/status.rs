@@ -39,6 +39,15 @@ pub struct MeshPeerStatus {
     /// `false` when the applied state lists the peer and the interface does
     /// not have it.
     pub on_interface: bool,
+    /// Whether the kernel currently holds a non-zero pre-shared key for this peer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preshared_key: bool,
+    /// Non-secret 16-hex-character BLAKE3 fingerprint of the active PSK.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub psk_id: Option<String>,
+    /// Unix timestamp in milliseconds when this pair's PSK was last set/rotated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub psk_rotated_at_unix_ms: Option<i64>,
 }
 
 impl MeshPeerStatus {
@@ -76,6 +85,9 @@ pub struct MeshNodeStatus {
     /// mesh and networks ask for; empty when they are in place.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub guard_drift: Vec<String>,
+    /// Whether this node requires every mesh peer pair to hold an active PSK.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub psk_required: bool,
 }
 
 /// One row of `mm target mesh status`.
@@ -211,6 +223,16 @@ pub fn mesh_diagnostics(target: &str, nodes: &[MeshNodeReport]) -> Vec<Diagnosti
                 .peers
                 .iter()
                 .find(|peer| peer.name.as_deref() == Some(other.name.as_str()));
+            if let Some(peer) = peer {
+                push_psk_diagnostics(
+                    &mut diagnostics,
+                    node,
+                    status.psk_required,
+                    (index, other_index),
+                    peer,
+                    other,
+                );
+            }
             match peer_problem(node, &other.name, peer, other.status.as_ref()) {
                 PeerFinding::Problem(diagnostic) => diagnostics.push(diagnostic),
                 PeerFinding::Silent => {
@@ -247,6 +269,73 @@ pub fn mesh_diagnostics(target: &str, nodes: &[MeshNodeReport]) -> Vec<Diagnosti
             .map(|(left, right)| no_handshake(&nodes[left], &nodes[right])),
     );
     diagnostics
+}
+
+/// Reports missing required pre-shared keys or mismatched pair PSK fingerprints.
+fn push_psk_diagnostics(
+    diagnostics: &mut Vec<Diagnostic>,
+    node: &str,
+    psk_required: bool,
+    (index, other_index): (usize, usize),
+    peer: &MeshPeerStatus,
+    other: &MeshNodeReport,
+) {
+    if psk_required && peer.on_interface && !peer.preshared_key {
+        diagnostics.push(
+            Diagnostic::error(
+                "MM_MESH_PSK_REQUIRED",
+                format!(
+                    "node '{node}': peer '{}' has no WireGuard pre-shared key, and cluster.mesh.preshared-keys.required is true",
+                    other.name
+                ),
+            )
+            .with_help(
+                "upgrade every node to mmd 1.2.0 or later (`mm target setup plan --upgrade`) or run `mm target mesh rotate-psk --all`",
+            ),
+        );
+    }
+    if index >= other_index || !peer.on_interface {
+        return;
+    }
+    let Some(reciprocal) = other.status.as_ref().and_then(|other_status| {
+        other_status
+            .peers
+            .iter()
+            .find(|entry| entry.name.as_deref() == Some(node))
+    }) else {
+        return;
+    };
+    if !reciprocal.on_interface {
+        return;
+    }
+    let mismatch = peer.preshared_key != reciprocal.preshared_key
+        || (peer.psk_id.is_some()
+            && reciprocal.psk_id.is_some()
+            && peer.psk_id != reciprocal.psk_id);
+    if mismatch {
+        fn describe(entry: &MeshPeerStatus) -> &str {
+            entry.psk_id.as_deref().unwrap_or(if entry.preshared_key {
+                "keyed"
+            } else {
+                "unkeyed"
+            })
+        }
+        diagnostics.push(
+            Diagnostic::error(
+                "MM_MESH_PSK_MISMATCH",
+                format!(
+                    "'{}' and '{}' disagree on their WireGuard pre-shared key ({} vs {})",
+                    node,
+                    other.name,
+                    describe(peer),
+                    describe(reciprocal),
+                ),
+            )
+            .with_help(
+                "run `mm target mesh rotate-psk --all` or wait for mmd's automatic PSK reconciliation to re-sync the pair",
+            ),
+        );
+    }
 }
 
 /// The node's firewall chains for the mesh are not what its `mmd` wants.

@@ -724,6 +724,7 @@ environments:
       convergence-timeout: 10m # default; how long a stack may take to become healthy
       progress-timeout: 2m # default; how long a deployment waits for a sign of progress from a host
       pull-timeout: 20m # default; how long a host may take to pull the images of a stack or a job
+      drain: 1m # optional; default drain duration for every service of this environment
       failure-log-lines: 200 # default; how much of a failed container's log a host keeps
   production:
     target: production
@@ -779,6 +780,9 @@ number with `s`, `m`, or `h`, at least `1s`. The default is `10m`, and
 `mm deploy plan` shows the value in use. A stack whose container exits, or
 whose health check fails, fails at once without waiting for it. A container
 without a health check counts as healthy once it has run for five seconds.
+`deploy.drain` sets the default drain duration for every service in the
+environment (`0s` to `15m`, default `1m`); a service's own `drain:` overrides
+it.
 
 `healthchecks` says whether the services' Compose health checks run. It is
 `true` by default, and `false` by default for the project's
@@ -1102,17 +1106,20 @@ targets:
 
 | Key        | Default                                          | Shape and meaning                                                                                                                                                                                                                                                                                                                       |
 | ---------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mesh`     | `{subnet: 10.90.0.0/24, port: 51820, mtu: 1420}` | `{subnet?, port?, mtu?}`: mm builds a WireGuard mesh between the nodes. Or `{interface}`: an existing private interface, such as a provider VLAN; mm then creates no WireGuard mesh, and every node must declare `private-address`.                                                                                                     |
+| `mesh`     | `{subnet: 10.90.0.0/24, port: 51820, mtu: 1420}` | `{subnet?, port?, mtu?, preshared-keys?}`: mm builds a WireGuard mesh between the nodes. Or `{interface}`: an existing private interface, such as a provider VLAN; mm then creates no WireGuard mesh, and every node must declare `private-address`. `preshared-keys` is refused with `interface`. |
 | `networks` | `10.64.0.0/12`                                   | CIDR that [networks spanning the nodes](../remote-daemon.md#networks-across-nodes) get their addresses from. A private range, /20 or larger, that overlaps neither the mesh subnet nor an address or route a node already has. Each network takes a /20 (16 nodes, room for 253 containers on each), so the default holds 256 networks. |
 | `storage`  | the first node                                   | Name of the node that keeps [shared volumes](../remote-daemon.md#shared-volumes-across-nodes) in `/var/lib/mm/storage` and serves them to the other nodes over the mesh. Changing it while that node holds files is refused with the steps to move them.                                                                                 |
 | `groups`   | none                                             | `{group: [node, ...]}`. Group names that `placement` can refer to.                                                                                                                                                                                                                                                                      |
 | `ingress`  | the first node                                   | The nodes that run the [ingress proxy](../remote-daemon.md#route-traffic-into-the-cluster) and take ports 80 and 443 for every `ingress:` route, written like a `placement`: a node, a group, `all`, or a list.                                                                                                                       |
 
 `mesh.port` is the UDP port every node listens on; it must be reachable
-between the nodes and is the only port the mesh uses. `mesh.mtu` is the MTU of
-the mesh interface, between 1280 and 9000: the MTU of the network between the
-nodes minus 80. [The mesh between the nodes](../remote-daemon.md#the-mesh-between-the-nodes)
-explains both, and how to look at the mesh.
+between the nodes and is the only port the mesh uses on public interfaces.
+`mesh.mtu` is the MTU of the mesh interface, between 1280 and 9000: the MTU of
+the network between the nodes minus 80. `mesh.preshared-keys` configures
+automatic per-pair WireGuard pre-shared keys (`{enabled: true, required: false,
+rotate-every: 7d}` by default; `rotate-every` accepts `1h` to `365d`).
+[The mesh between the nodes](../remote-daemon.md#the-mesh-between-the-nodes)
+explains all three, and how to look at the mesh.
 
 `setup:` on the target is `{user?, origin, origin-host-key?, deploy-key?,
 break-glass?}`. `mm target setup` needs it; `mm config validate` does not.

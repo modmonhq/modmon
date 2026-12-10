@@ -141,6 +141,7 @@ fn protocol_version_and_plan_scope_are_cryptographically_bound()
             client_nonce: Uuid::from_u128(1),
             expected_daemon_fingerprint: "a".repeat(64),
             client_version: String::new(),
+            capabilities: Vec::new(),
         },
     };
     let decoded: ClientFrame = decode_frame(&encode_frame(&hello)?)?;

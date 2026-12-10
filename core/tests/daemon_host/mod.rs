@@ -691,6 +691,7 @@ impl Host {
                 client_nonce,
                 expected_daemon_fingerprint: self.daemon.identity().fingerprint.clone(),
                 client_version: String::new(),
+                capabilities: Vec::new(),
             },
         }
     }

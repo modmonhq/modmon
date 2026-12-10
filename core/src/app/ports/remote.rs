@@ -107,6 +107,18 @@ pub trait RemoteUseCases: Send + Sync {
         })
     }
 
+    /// Opens the reviewed plan's deployment reusing the sealed
+    /// [`DeploymentPlan`] that this host compiled during `plan` when nothing
+    /// has drifted.
+    async fn begin_rollout_plan(
+        &self,
+        context: &RemoteRequestContext,
+        plan: &DeploymentPlan,
+        receipt: Option<&BuildReceipt>,
+    ) -> Result<(), MmError> {
+        self.begin_rollout(context, &plan.plan_hash, receipt).await
+    }
+
     /// One step of one stack of the deployment `begin_rollout` opened.
     async fn roll_stack(
         &self,

@@ -185,6 +185,18 @@ impl RemoteEnvironment {
         // while the nodes plan: planning changes nothing on a node, so the
         // answer is the same before, during, and after it. So is the
         // release each one runs, which a pinned environment checks.
+        // If push delivery did not already fetch `NodeFacts`, fetch them once
+        // here when either a version pin or a cluster rollout needs them, so
+        // `check_pinned_hosts` and `rollout_steps` never query `rpc node` twice.
+        let fetched_facts;
+        let facts = match facts {
+            Some(facts) => Some(facts),
+            None if self.is_cluster() || self.version_pin.is_some() => {
+                fetched_facts = self.node_facts(selected).await;
+                Some(fetched_facts.as_slice())
+            }
+            None => None,
+        };
         let (answers, stored, pinned, steps) = tokio::join!(
             self.ask_all(
                 (reporting::PLAN, "planning"),
@@ -202,7 +214,7 @@ impl RemoteEnvironment {
                 }
             ),
             self.stored_networks(),
-            self.check_pinned_hosts(selected),
+            self.check_pinned_hosts(selected, facts),
             self.rollout_steps(selected, facts)
         );
         let plans = self.all_or_explain(selected, answers)?;
@@ -677,31 +689,39 @@ pub(super) async fn finish_moves(
     {
         return;
     }
-    for (node, outcome) in nodes.iter().zip(outcomes.iter_mut()) {
-        let moved = outcome
-            .result
-            .as_ref()
-            .map(|result| result.moved_away.as_slice())
-            .unwrap_or_default();
-        if moved.is_empty() {
-            continue;
-        }
-        let names = moved
-            .iter()
-            .map(|service| {
-                format!(
-                    "{} (now on {})",
-                    service.service,
-                    service.moves_to.join(", ")
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        progress(&RolloutProgress::new(
-            outcome.node.clone(),
-            ProgressStep::Note(format!("stopping {names}")),
-        ));
-        let finished = match node.connect() {
+    let work = nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, node)| {
+            let outcome = outcomes.get(index)?;
+            let moved = outcome
+                .result
+                .as_ref()
+                .map(|result| result.moved_away.as_slice())
+                .unwrap_or_default();
+            if moved.is_empty() {
+                return None;
+            }
+            let names = moved
+                .iter()
+                .map(|service| {
+                    format!(
+                        "{} (now on {})",
+                        service.service,
+                        service.moves_to.join(", ")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            progress(&RolloutProgress::new(
+                outcome.node.clone(),
+                ProgressStep::Note(format!("stopping {names}")),
+            ));
+            Some((index, *node, names))
+        })
+        .collect::<Vec<_>>();
+    let finished = join_all(work.into_iter().map(|(index, node, names)| async move {
+        let result = match node.connect() {
             Ok(transport) => {
                 transport
                     .finish_moves(node.scope.clone(), plan_hash.to_owned())
@@ -709,14 +729,20 @@ pub(super) async fn finish_moves(
             }
             Err(error) => Err(error),
         };
-        match finished {
+        (index, names, result)
+    }))
+    .await;
+    for (index, names, result) in finished {
+        let Some(outcome) = outcomes.get_mut(index) else {
+            continue;
+        };
+        match result {
             Ok(stopped) => outcome.stopped = stopped,
             Err(error) => {
                 outcome.state = NodeApplyState::Failed;
                 outcome.error = Some(format!(
                     "the node applied its section, but the services that moved away were not stopped: {names}: {error}. They still run on this node beside their new containers"
                 ));
-                return;
             }
         }
     }

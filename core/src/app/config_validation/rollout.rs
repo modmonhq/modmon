@@ -120,6 +120,15 @@ fn validate_deploy_settings(context: &ValidationContext<'_>, report: &mut Valida
             .at_path(document.source("environments")),
         );
     }
+    if let Err(problem) = DeployConfig::drain(deploy) {
+        report.push(
+            Diagnostic::error(
+                "MM_DEPLOY_DRAIN",
+                format!("environments.{environment}.deploy.drain {problem}"),
+            )
+            .at_path(document.source("environments")),
+        );
+    }
     if let Some(Err(problem)) = deploy
         .and_then(|deploy| deploy.mm_version.as_deref())
         .map(crate::domain::version_pin::parse)

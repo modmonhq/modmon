@@ -24,12 +24,14 @@ use crate::domain::mesh::{
 mod guard;
 mod kernel;
 mod legacy;
+pub mod psk_keeper;
 mod store;
 mod sync;
 
 pub use guard::GuardedMesh;
 use kernel::Kernel;
 use legacy::LegacyMesh;
+pub use psk_keeper::{PskKeeper, PskRotatedPair};
 use store::MeshStore;
 
 /// Where wg-quick, and so the setup scripts of earlier mm versions, kept
@@ -260,12 +262,14 @@ impl WireguardMeshHost {
         let interface = desired.interface.as_str();
         let held = self.kernel.peers(interface).await?;
         let (resolved, unresolved) = self.resolve(&desired.peers).await;
+        let psks = self.local_psk_paths(&desired.peers)?;
         for command in sync::peer_commands(
             interface,
             &held,
             &desired.peers,
             previous.map(|state| state.peers.as_slice()),
             &resolved,
+            &psks,
         ) {
             let arguments = command
                 .arguments
@@ -277,6 +281,21 @@ impl WireguardMeshHost {
         }
         self.sync_routes(desired, &mut actions).await?;
         Ok((actions, unresolved))
+    }
+
+    fn local_psk_paths(
+        &self,
+        peers: &[MeshPeer],
+    ) -> Result<BTreeMap<String, (PathBuf, String)>, MmError> {
+        let mut psks = BTreeMap::new();
+        for peer in peers {
+            if let Some(raw) = self.store.read_psk(&peer.name)?
+                && let Some(id) = crate::domain::mesh::psk_id(&raw)
+            {
+                psks.insert(peer.name.clone(), (self.store.psk_path(&peer.name), id));
+            }
+        }
+        Ok(psks)
     }
 
     /// `state` plus the slices of cluster networks routed to each peer.
@@ -379,16 +398,38 @@ impl MeshHost for WireguardMeshHost {
             .validate()
             .map_err(|message| MmError::Security { message })?;
         let previous = self.store.state()?;
-        let routed = self.with_slices(desired)?;
+        // Preserve existing non-secret PSK metadata for peers whose identity
+        // stayed the same so setup updates never reset rotation timestamps.
+        let mut merged = desired.clone();
+        if let Some(prev) = &previous {
+            for peer in &mut merged.peers {
+                if peer.psk_id.is_none()
+                    && let Some(existing) = prev
+                        .peers
+                        .iter()
+                        .find(|old| old.name == peer.name && old.public_key == peer.public_key)
+                {
+                    peer.psk_id = existing.psk_id.clone();
+                    peer.psk_rotated_at_unix_ms = existing.psk_rotated_at_unix_ms;
+                }
+            }
+        }
+        let keep_peers = merged
+            .peers
+            .iter()
+            .map(|peer| peer.name.as_str())
+            .collect::<Vec<_>>();
+        self.store.prune_peer_psks(&keep_peers)?;
+        let routed = self.with_slices(&merged)?;
         let (mut actions, unresolved) = self.sync(&routed, previous.as_ref()).await?;
-        if self.store.write_state(desired)? {
+        if self.store.write_state(&merged)? {
             actions.push("stored the mesh state".to_owned());
         }
         if self.legacy.managed() {
             self.legacy.remove()?;
             actions.push("removed the WireGuard configuration of an earlier mm version".to_owned());
         }
-        Self::unresolved(desired, &unresolved)?;
+        Self::unresolved(&merged, &unresolved)?;
         Ok(MeshApplied {
             changed: !actions.is_empty(),
             actions,
@@ -423,6 +464,7 @@ impl MeshHost for WireguardMeshHost {
             public_key: self.public_key().await?,
             peers: Vec::new(),
             guard_drift: Vec::new(),
+            psk_required: state.psk_required,
         };
         let held = match self.kernel.link(interface).await? {
             Some(link) => {
@@ -452,6 +494,12 @@ impl MeshHost for WireguardMeshHost {
                 received_bytes: peer.received_bytes,
                 sent_bytes: peer.sent_bytes,
                 on_interface: true,
+                preshared_key: peer.preshared_key_id.is_some(),
+                psk_id: peer
+                    .preshared_key_id
+                    .clone()
+                    .or_else(|| configured.and_then(|c| c.psk_id.clone())),
+                psk_rotated_at_unix_ms: configured.and_then(|c| c.psk_rotated_at_unix_ms),
             });
         }
         for configured in state.peers.iter().filter(|configured| {
@@ -473,6 +521,9 @@ impl MeshHost for WireguardMeshHost {
                 received_bytes: 0,
                 sent_bytes: 0,
                 on_interface: false,
+                preshared_key: false,
+                psk_id: configured.psk_id.clone(),
+                psk_rotated_at_unix_ms: configured.psk_rotated_at_unix_ms,
             });
         }
         Ok(status)

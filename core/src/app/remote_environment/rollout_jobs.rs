@@ -119,72 +119,12 @@ impl Walk<'_> {
     }
 
     /// Before a stage's jobs: on each node that runs them, the services the
-    /// jobs' services depend on, healthy and resolved everywhere.
+    /// jobs' services depend on, healthy and resolved everywhere (in parallel).
     async fn stage_ahead(&mut self, stage: &RolloutStage) -> Option<Fault> {
-        let patience = self.stack_patience();
-        for name in &stage.ahead {
-            let index = self
-                .nodes
-                .iter()
-                .position(|node| node.name.as_deref() == Some(name.as_str()))?;
-            let fault = |text: String, log: Vec<String>| Fault {
-                index,
-                stack: Some(stage.stack.clone()),
-                service: None,
-                text,
-                log,
-                undone: false,
-                preparing: false,
-                code: None,
-            };
-            if !self.begun.contains(&index) {
-                self.say(index, ProgressStep::Preparing);
-                self.begun.push(index);
-                if let Err(error) = self.step(index, RolloutStep::Begin, SETUP_PATIENCE).await {
-                    return Some(Fault {
-                        preparing: true,
-                        code: Some(error.code().to_owned()),
-                        ..fault(format!("while preparing: {error}"), Vec::new())
-                    });
-                }
-            }
-            self.say(
-                index,
-                ProgressStep::Note(format!("{}: what its jobs need", stage.stack)),
-            );
-            let step = RolloutStep::Ahead {
-                stack: stage.stack.clone(),
-            };
-            let addresses = match self.step(index, step, patience).await {
-                Ok(RolloutAnswer::Applied { addresses }) => addresses,
-                Ok(RolloutAnswer::Failed(failure)) => {
-                    return Some(Fault {
-                        service: failure.service.clone(),
-                        code: failure.code.clone(),
-                        ..fault(failure.to_string(), failure.log)
-                    });
-                }
-                Ok(_) => {
-                    return Some(fault(
-                        "the node gave another answer than a stack step's".to_owned(),
-                        Vec::new(),
-                    ));
-                }
-                Err(error) => {
-                    return Some(Fault {
-                        code: Some(error.code().to_owned()),
-                        ..fault(error.to_string(), Vec::new())
-                    });
-                }
-            };
-            if let Err(problem) = self.resolved_everywhere(&addresses).await {
-                return Some(fault(
-                    format!("stack '{}': {problem}", stage.stack),
-                    Vec::new(),
-                ));
-            }
-        }
-        None
+        let tracker = dag::BeginTracker::new(self.nodes.len(), &self.begun);
+        let fault = self.run_stage_ahead(&tracker, stage).await;
+        self.begun = tracker.into_begun();
+        fault
     }
 }
 

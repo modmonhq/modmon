@@ -389,7 +389,9 @@ impl RemoteDaemon {
         let begun = match &section.plan {
             Some(plan) => {
                 let rolling = section.context(context);
-                let begin = self.use_cases.begin_rollout(&rolling, &plan.plan_hash, section.receipt.as_ref());
+                let begin =
+                    self.use_cases
+                        .begin_rollout_plan(&rolling, plan, section.receipt.as_ref());
                 self.watched(context, pass, timeout, begin).await
             }
             None => Ok(()),
