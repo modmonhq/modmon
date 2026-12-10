@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-09
+
+Remote protocol: 1. Every change in this release is additive: `mm` 0.1.9
+works with hosts on 0.1.2 through 0.1.8, and hosts on 0.1.9 keep serving
+`mm` 0.1.2 through 0.1.8. Upgrading hosts to `mmd` 0.1.9 fixes pre-pulling
+of `role: job` images during cluster rollouts and job launches.
+
+### Fixed
+
+- Image pulls during rollout pre-pulling (`Pull` / `PullStacks`) and
+  one-shot job launches (`RuntimeOperationsAdapter::pull_image`) now pass
+  `--profile mm-job-only` to `compose config` so `role: job` services are
+  discovered and pulled directly via `podman pull` / `docker pull` with
+  `mm`'s registry authentication, instead of leaving job images absent and
+  falling back to unauthenticated pulls through `compose run` (#145).
+
 ## [0.1.8] - 2026-12-09
 
 Remote protocol: 1. Every change in this release is additive: `mm` 0.1.8
