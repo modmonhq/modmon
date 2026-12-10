@@ -262,7 +262,7 @@ impl WireguardMeshHost {
         let interface = desired.interface.as_str();
         let held = self.kernel.peers(interface).await?;
         let (resolved, unresolved) = self.resolve(&desired.peers).await;
-        let psks = self.local_psk_paths(&desired.peers)?;
+        let psks = self.local_psks(&desired.peers)?;
         for command in sync::peer_commands(
             interface,
             &held,
@@ -276,23 +276,23 @@ impl WireguardMeshHost {
                 .iter()
                 .map(String::as_str)
                 .collect::<Vec<_>>();
-            self.kernel.wg(&arguments).await?;
+            self.kernel.wg_with_stdin(&arguments, command.stdin).await?;
             actions.push(command.action);
         }
         self.sync_routes(desired, &mut actions).await?;
         Ok((actions, unresolved))
     }
 
-    fn local_psk_paths(
+    fn local_psks(
         &self,
         peers: &[MeshPeer],
-    ) -> Result<BTreeMap<String, (PathBuf, String)>, MmError> {
+    ) -> Result<BTreeMap<String, (Zeroizing<String>, String)>, MmError> {
         let mut psks = BTreeMap::new();
         for peer in peers {
             if let Some(raw) = self.store.read_psk(&peer.name)?
                 && let Some(id) = crate::domain::mesh::psk_id(&raw)
             {
-                psks.insert(peer.name.clone(), (self.store.psk_path(&peer.name), id));
+                psks.insert(peer.name.clone(), (raw, id));
             }
         }
         Ok(psks)

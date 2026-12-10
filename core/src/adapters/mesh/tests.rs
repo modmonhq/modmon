@@ -50,6 +50,8 @@ struct Simulation {
     commands: Vec<String>,
     /// What `ip -j -4 route show table all` prints.
     route_table: Vec<serde_json::Value>,
+    /// Peer public key -> raw PSK set via `wg set ... preshared-key`.
+    preshared_keys: BTreeMap<String, String>,
 }
 
 #[derive(Default)]
@@ -195,13 +197,18 @@ impl Simulation {
                 peer.keepalive
                     .map_or_else(|| "off".to_owned(), |seconds| seconds.to_string())
             }),
-            "preshared-keys" => per_peer(&|_| "(none)".to_owned()),
+            "preshared-keys" => per_peer(&|peer| {
+                self.preshared_keys
+                    .get(&peer.public_key)
+                    .cloned()
+                    .unwrap_or_else(|| "(none)".to_owned())
+            }),
             // `dump` would print the private key: the adapter must never ask.
             other => return fails(&format!("the adapter asked for `wg show {other}`")),
         })
     }
 
-    fn set(&mut self, name: &str, words: &[&str]) -> CommandOutput {
+    fn set(&mut self, name: &str, words: &[&str], stdin: Option<&str>) -> CommandOutput {
         let Some(link) = self.links.get_mut(name) else {
             return fails("Unable to modify interface: No such device");
         };
@@ -249,6 +256,16 @@ impl Simulation {
                         "allowed-ips" => {
                             peer.allowed_ips = value.split(',').map(str::to_owned).collect();
                         }
+                        "preshared-key" => {
+                            if *value != "/dev/stdin" {
+                                return fails(&format!("fopen: Permission denied: {value}"));
+                            }
+                            let Some(raw) = stdin.map(str::trim).filter(|s| !s.is_empty()) else {
+                                return fails("wg: Key is not the correct length or format");
+                            };
+                            let pubkey = peer.public_key.clone();
+                            self.preshared_keys.insert(pubkey, raw.to_owned());
+                        }
                         other => return fails(&format!("unexpected wg option {other}")),
                     }
                 }
@@ -286,7 +303,7 @@ impl ProcessRunner for SimulatedKernel {
                 None => fails("wg: Key is not the correct length or format"),
             },
             ("wg", ["show", name, field]) => state.show(name, field),
-            ("wg", ["set", name, words @ ..]) => state.set(name, words),
+            ("wg", ["set", name, words @ ..]) => state.set(name, words, stdin.as_deref().map(String::as_str)),
             other => fails(&format!("unexpected command {other:?}")),
         })
     }
@@ -1237,5 +1254,39 @@ async fn a_node_reports_the_addresses_and_routes_it_has_outside_mm() -> TestResu
     );
     // `mmd mesh show` carries them.
     assert_eq!(host.mesh.facts().await?.host_ranges, ranges);
+    Ok(())
+}
+
+#[tokio::test]
+async fn apply_sets_peer_preshared_key_via_stdin() -> TestResult {
+    let host = Host::new()?;
+    host.mesh.ensure_key().await?;
+    let psk = Zeroizing::new(encode([0x42; 32]));
+    let store = MeshStore::new(host.directory.path().join("state/mesh"));
+    store.write_pending_psk("app-2", &psk)?;
+    store.activate_pending_psk("app-2")?;
+
+    let applied = host.mesh.apply(&state()).await?;
+    assert!(applied.changed);
+    let commands = host.changes()?;
+    assert!(
+        commands
+            .iter()
+            .any(|cmd| cmd.contains("preshared-key /dev/stdin")),
+        "expected wg set ... preshared-key /dev/stdin, got {commands:?}"
+    );
+    assert!(
+        !commands.iter().any(|cmd| cmd.contains("mesh/psk/")),
+        "wg must not receive a /mesh/psk/ path: {commands:?}"
+    );
+    let stored_psk = host
+        .kernel
+        .state
+        .lock()
+        .map_err(|_| "poisoned")?
+        .preshared_keys
+        .get(&encode([0x66; 32]))
+        .cloned();
+    assert_eq!(stored_psk.as_deref(), Some(psk.as_str()));
     Ok(())
 }

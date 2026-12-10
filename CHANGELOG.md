@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-10
+
+Remote protocol: 1.
+
+### Fixed
+
+- Pass WireGuard peer pre-shared keys to `wg set` over standard input
+  (`/dev/stdin`) via `sensitive_stdin` instead of passing
+  `/var/lib/mm/mesh/psk/<peer>.key` on disk, fixing `fopen: Permission denied`
+  under SELinux-enforcing RHEL hosts during `mm target setup apply` and PSK
+  rotation (#148).
+
 ## [0.2.0] - 2026-12-10
 
 Remote protocol: 1. Every change in this release is additive: `mm` 0.2.0 works

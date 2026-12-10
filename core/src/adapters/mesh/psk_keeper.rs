@@ -3,7 +3,7 @@
 //! Runs a peer listener on `<own_mesh_ip>:7954` and a background onboarding,
 //! `.next` crash-recovery, and scheduled rotation loop using ML-KEM-768 +
 //! BLAKE3 KDF. Raw PSKs are stored `0600` under `<state>/mesh/psk/<peer>.key`
-//! and passed to `wg set ... preshared-key <path>`.
+//! and passed to `wg set ... preshared-key /dev/stdin`.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
@@ -659,7 +659,7 @@ impl PskKeeper {
         peer: &MeshPeer,
         new_id: &str,
     ) -> Result<i64, MmError> {
-        let active_path = self.store.activate_pending_psk(&peer.name)?;
+        let _active_path = self.store.activate_pending_psk(&peer.name)?;
         let now_ms = now_unix_ms();
         if let Some(mut stored) = self.store.state()? {
             if let Some(entry) = stored.peers.iter_mut().find(|p| p.name == peer.name) {
@@ -668,9 +668,11 @@ impl PskKeeper {
             }
             self.store.write_state(&stored)?;
         }
-        if self.kernel.link(&state.interface).await?.is_some() {
+        if self.kernel.link(&state.interface).await?.is_some()
+            && let Some(psk) = self.store.read_psk(&peer.name)?
+        {
             self.kernel
-                .set_peer_preshared_key(&state.interface, &peer.public_key, &active_path)
+                .set_peer_preshared_key(&state.interface, &peer.public_key, &psk)
                 .await?;
         }
         Ok(now_ms)

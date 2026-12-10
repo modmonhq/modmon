@@ -21,8 +21,9 @@ struct MockWg {
 
 #[async_trait]
 impl ProcessRunner for MockWg {
-    async fn run(&self, spec: CommandSpec) -> Result<CommandOutput, MmError> {
+    async fn run(&self, mut spec: CommandSpec) -> Result<CommandOutput, MmError> {
         let args = spec.arguments().map(str::to_owned).collect::<Vec<_>>();
+        let stdin = spec.take_sensitive_stdin();
         self.commands
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -43,7 +44,11 @@ impl ProcessRunner for MockWg {
                 && let Some(pos) = args.iter().position(|a| a == "preshared-key")
                 && let (Some(peer_pub), Some(path)) = (args.get(3), args.get(pos + 1))
             {
-                let content = std::fs::read_to_string(path).unwrap_or_default();
+                let content = if path == "/dev/stdin" {
+                    stdin.as_deref().map(String::as_str).unwrap_or_default().to_owned()
+                } else {
+                    std::fs::read_to_string(path).unwrap_or_default()
+                };
                 self.preshared_keys
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)

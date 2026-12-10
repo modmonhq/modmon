@@ -102,27 +102,46 @@ impl Kernel {
         self.output("ip", arguments).await.map(drop)
     }
 
-    pub(super) async fn wg(&self, arguments: &[&str]) -> Result<(), MmError> {
-        self.output("wg", arguments).await.map(drop)
+    /// Runs `wg` with the given arguments and optional sensitive stdin.
+    pub(super) async fn wg_with_stdin(
+        &self,
+        arguments: &[&str],
+        stdin: Option<Zeroizing<String>>,
+    ) -> Result<(), MmError> {
+        let output = self.run("wg", arguments, stdin).await?;
+        if output.success() {
+            Ok(())
+        } else {
+            Err(failed("wg", arguments, &output))
+        }
     }
 
-    /// Applies a peer's pre-shared key by reading from its `0600` file path;
-    /// raw PSK bytes never appear on the process command line.
+    pub(super) async fn wg(&self, arguments: &[&str]) -> Result<(), MmError> {
+        self.wg_with_stdin(arguments, None).await
+    }
+
+    /// Applies a peer's pre-shared key over standard input (`/dev/stdin`) so
+    /// `wg` never needs filesystem read access to `/var/lib/mm/mesh/psk/`
+    /// (which SELinux confines on RHEL) and raw PSK bytes never appear on the
+    /// process command line.
     pub(super) async fn set_peer_preshared_key(
         &self,
         interface: &str,
         peer_public_key: &str,
-        psk_path: &Path,
+        preshared_key: &Zeroizing<String>,
     ) -> Result<(), MmError> {
-        let path_text = psk_path.to_string_lossy().into_owned();
-        self.wg(&[
-            "set",
-            interface,
-            "peer",
-            peer_public_key,
-            "preshared-key",
-            &path_text,
-        ])
+        let stdin = Zeroizing::new(format!("{}\n", preshared_key.trim()));
+        self.wg_with_stdin(
+            &[
+                "set",
+                interface,
+                "peer",
+                peer_public_key,
+                "preshared-key",
+                "/dev/stdin",
+            ],
+            Some(stdin),
+        )
         .await
     }
 
