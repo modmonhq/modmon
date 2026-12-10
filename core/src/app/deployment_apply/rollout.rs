@@ -226,6 +226,9 @@ impl DeploymentService {
         match settled {
             Ok(result) => {
                 self.forget_environment(running.operation_id);
+                if let Err(error) = self.discard_leftovers(running.operation_id) {
+                    tracing::warn!(%error, operation_id = %running.operation_id.0, "rollout leftover cleanup failed");
+                }
                 let closed = self.close_operation(
                     selection,
                     &running.plan,
@@ -400,6 +403,9 @@ impl DeploymentService {
             Err(error) => failures.push(error.to_string()),
         }
         self.forget_environment(operation_id);
+        if let Err(error) = self.discard_leftovers(operation_id) {
+            tracing::warn!(%error, operation_id = %operation_id.0, "rollout leftover cleanup failed");
+        }
         if let Err(journal) =
             self.finish_operation(operation_id, OperationState::Failed, Some(code))
         {

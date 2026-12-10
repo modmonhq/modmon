@@ -212,3 +212,19 @@ fn runtime_secret_revision_retention_distinguishes_pre_and_post_convergence() ->
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn prepared_environments_coalesce_concurrent_compile_locks() {
+    let prepared = super::PreparedEnvironments::default();
+    let op_a = OperationId::new();
+    let op_b = OperationId::new();
+    let lock_a1 = prepared.acquire_compile_lock(op_a);
+    let lock_a2 = prepared.acquire_compile_lock(op_a);
+    let lock_b = prepared.acquire_compile_lock(op_b);
+    assert!(Arc::ptr_eq(&lock_a1, &lock_a2));
+    assert!(!Arc::ptr_eq(&lock_a1, &lock_b));
+    let guard = lock_a1.lock_owned().await;
+    assert!(lock_a2.try_lock().is_err());
+    drop(guard);
+    assert!(lock_a2.try_lock().is_ok());
+}

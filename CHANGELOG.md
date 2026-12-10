@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-10
+
+Remote protocol: 1.
+
+### Fixed
+
+- Isolate ephemeral environment artifact and runtime-secret staging directories
+  per concurrent rollout step (`OperationId::new()`) instead of sharing
+  `running.operation_id`, and stop calling `discard_leftovers` inside
+  `prepare_rollout_environment`, fixing concurrent `rollout_dag` steps wiping
+  each other's `<run>/env/<operation_id>/<stack>.compose.yaml` files (#149).
+- Coalesce concurrent `environment_material` compilation for the same rollout
+  operation via a per-operation lock in `PreparedEnvironments` so simultaneous
+  steps share one review/compile/login pass.
+
 ## [0.2.1] - 2026-12-10
 
 Remote protocol: 1.

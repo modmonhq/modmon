@@ -58,3 +58,67 @@ fn a_node_keeps_four_rollouts_and_lets_the_least_recently_used_go() {
     prepared.keep(operation(3), material());
     assert_eq!(prepared.len(), 4, "keeping one again replaces it");
 }
+
+#[test]
+fn concurrent_rollout_steps_publish_and_dispose_independent_artifact_dirs()
+-> Result<(), Box<dyn std::error::Error>> {
+    use mm::adapters::environment::FilesystemEnvironmentArtifactStore;
+    use mm::app::ports::{EnvironmentArtifactRequest, EnvironmentArtifactStore};
+    use mm::domain::environment::{
+        CompiledEnvironmentBundle, CompiledEnvironmentManifest, CompiledServiceEnvironment,
+        CompiledServiceManifest,
+    };
+    use mm::domain::secret_contract::DeliveryDriverId;
+
+    let temp = tempfile::tempdir()?;
+    let store = FilesystemEnvironmentArtifactStore::new(temp.path().to_path_buf())?;
+    let compiled = CompiledEnvironmentBundle {
+        manifest: CompiledEnvironmentManifest {
+            project_name: "demo".to_owned(),
+            environment: "staging".to_owned(),
+            input_hash: "abc".to_owned(),
+            services: vec![CompiledServiceManifest {
+                module: "web".to_owned(),
+                stack: "api".to_owned(),
+                service: "web".to_owned(),
+                variable_count: 1,
+                secret_count: 0,
+            }],
+        },
+        services: vec![CompiledServiceEnvironment::new(
+            "web".to_owned(),
+            "api".to_owned(),
+            "web".to_owned(),
+            b"APP_MODE=prod\n".to_vec(),
+        )],
+    };
+
+    let step_a = OperationId::new();
+    let step_b = OperationId::new();
+    let driver = DeliveryDriverId::from_static("operation-env-file");
+    let bundle_a = store.publish(EnvironmentArtifactRequest {
+        operation_id: step_a,
+        delivery_driver: driver.clone(),
+        bundle: &compiled,
+    })?;
+    let bundle_b = store.publish(EnvironmentArtifactRequest {
+        operation_id: step_b,
+        delivery_driver: driver,
+        bundle: &compiled,
+    })?;
+
+    assert_ne!(bundle_a.root, bundle_b.root);
+    assert!(bundle_a.root.exists());
+    assert!(bundle_b.root.exists());
+
+    store.dispose(&bundle_a)?;
+    assert!(!bundle_a.root.exists());
+    assert!(
+        bundle_b.root.exists(),
+        "disposing step A must not remove step B's artifact directory"
+    );
+
+    store.dispose(&bundle_b)?;
+    assert!(!bundle_b.root.exists());
+    Ok(())
+}

@@ -33,6 +33,7 @@ type Entry = (OperationId, Instant, Arc<EnvironmentMaterial>);
 pub struct PreparedEnvironments {
     entries: Mutex<Vec<Entry>>,
     rollout_locks: Mutex<HashMap<(TargetId, String), Weak<dyn TargetOperationLockGuard>>>,
+    compile_locks: Mutex<HashMap<OperationId, Weak<tokio::sync::Mutex<()>>>>,
 }
 
 impl std::fmt::Debug for PreparedEnvironments {
@@ -117,6 +118,25 @@ impl PreparedEnvironments {
         locks.insert(key, Arc::downgrade(&guard));
         Ok(guard)
     }
+
+    /// Serializes concurrent environment compilation for the same `operation_id`
+    /// so simultaneous rollout steps coalesce onto one review/compile pass.
+    pub(super) fn acquire_compile_lock(
+        &self,
+        operation_id: OperationId,
+    ) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self
+            .compile_locks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        locks.retain(|_, weak| weak.strong_count() > 0);
+        if let Some(existing) = locks.get(&operation_id).and_then(Weak::upgrade) {
+            return existing;
+        }
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        locks.insert(operation_id, Arc::downgrade(&lock));
+        lock
+    }
 }
 
 impl DeploymentService {
@@ -145,6 +165,17 @@ impl DeploymentService {
         {
             return Ok(material);
         }
+        let _compile_guard = match (&self.prepared, keep) {
+            (Some(prepared), true) => {
+                let lock = prepared.acquire_compile_lock(operation_id);
+                let guard = lock.lock_owned().await;
+                if let Some(material) = prepared.get(operation_id) {
+                    return Ok(material);
+                }
+                Some(guard)
+            }
+            _ => None,
+        };
         let selection = &selection.with_release(plan.release.clone());
         let review = self.ports.environments.review(selection).await?;
         if review.digest() != plan.environment_review.digest() {

@@ -64,7 +64,9 @@ impl DeploymentService {
     }
 
     /// `prepare_environment` for a step of a rollout: the steps after it
-    /// reuse what it compiled.
+    /// reuse what it compiled, while each step publishes and disposes its own
+    /// ephemeral artifact and runtime-secret directory so concurrent steps on
+    /// the same host never overwrite or delete each other's files.
     pub(super) async fn prepare_rollout_environment(
         &self,
         selection: &WorkspaceSelection,
@@ -88,17 +90,19 @@ impl DeploymentService {
         operation_id: OperationId,
         keep: bool,
     ) -> Result<EnvironmentArtifactGuard, MmError> {
-        if keep {
-            self.discard_leftovers(operation_id)?;
-        }
         let material = self
             .environment_material(selection, plan, operation_id, keep)
             .await?;
+        let step_operation_id = if keep {
+            OperationId::new()
+        } else {
+            operation_id
+        };
         let compiled = &material.compiled;
         let mut prepared = if let Some(compiled) = compiled {
             let mut bundle = self.ports.environment_artifacts.publish(
                 crate::app::ports::EnvironmentArtifactRequest {
-                    operation_id,
+                    operation_id: step_operation_id,
                     delivery_driver: plan.environment_review.delivery.mode.driver(),
                     bundle: compiled,
                 },
@@ -137,7 +141,7 @@ impl DeploymentService {
             let runtime_prepared = match self
                 .ports
                 .runtime_secrets
-                .prepare(operation_id, runtime_plan, materials)
+                .prepare(step_operation_id, runtime_plan, materials)
                 .await
             {
                 Ok(prepared) => prepared,
