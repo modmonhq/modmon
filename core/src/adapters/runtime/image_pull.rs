@@ -165,7 +165,11 @@ impl ImagePuller<'_> {
         deadline: Instant,
         limit: Duration,
     ) -> Result<Vec<WantedImage>, MmError> {
-        compose.push("config".to_owned());
+        compose.extend([
+            "--profile".to_owned(),
+            crate::domain::stack::JOB_ONLY_PROFILE.to_owned(),
+            "config".to_owned(),
+        ]);
         let look = look_within(deadline).ok_or_else(|| look_timeout(target, limit))?;
         let output = self
             .process

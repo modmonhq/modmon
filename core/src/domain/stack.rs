@@ -8,6 +8,11 @@ use crate::domain::build::{is_image_repository, is_sha256_digest};
 use crate::domain::target::TargetId;
 use crate::domain::workspace::ProjectId;
 
+/// The Compose profile of a `role: job` service: `compose up` leaves it
+/// out, `compose config --profile` includes it for image pulls, and
+/// `compose run` of a job starts it.
+pub const JOB_ONLY_PROFILE: &str = "mm-job-only";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ComposeSourceManifest {
     pub path: PathBuf,

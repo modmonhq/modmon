@@ -130,9 +130,7 @@ struct GeneratedMetadata<'a> {
     stack: &'a str,
 }
 
-/// The Compose profile of a `role: job` service: `compose up` leaves it
-/// out, and `compose run` of a job starts it.
-const JOB_ONLY_PROFILE: &str = "mm-job-only";
+use crate::domain::stack::JOB_ONLY_PROFILE;
 
 pub(super) struct GeneratedOverlayInput<'a> {
     pub document: &'a ConfigDocument,
