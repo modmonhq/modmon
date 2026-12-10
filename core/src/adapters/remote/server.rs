@@ -1,5 +1,6 @@
 include!("server/identity.rs");
 include!("server/session.rs");
+include!("server/multiplex.rs");
 include!("server/request.rs");
 include!("server/gate.rs");
 include!("server/operations.rs");

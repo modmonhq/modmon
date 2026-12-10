@@ -25,6 +25,12 @@ const ACCESS_RECHECK: Duration = Duration::from_secs(2);
 /// client that stops listening at the deadline.
 const TURN_MARGIN: Duration = Duration::from_secs(2);
 
+type JoinedRollout = (
+    RolloutRef,
+    Arc<tokio::sync::Semaphore>,
+    Vec<Arc<tokio::sync::Mutex<()>>>,
+);
+
 /// What is changing the host, for a request that waits behind it.
 #[derive(Debug, Clone)]
 struct Holder {
@@ -89,17 +95,102 @@ impl Lane {
 /// The host's turns: `engine` for what changes its containers, `values`
 /// for what changes or reads its staged secrets and variables. A request
 /// takes both; staging takes `values` only, and mmd's own restarts and
-/// scaling take `engine` only.
+/// scaling take `engine` only. Independent stack steps of the exact same
+/// running rollout share one exclusive turn via `rollout`.
 #[derive(Default)]
 struct MutationGate {
     engine: Lane,
     values: Lane,
+    rollout: Arc<RolloutGate>,
+}
+
+/// Identifies one running rollout whose independent stack steps may share the
+/// host gate concurrently.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RolloutKey {
+    project_id: crate::domain::workspace::ProjectId,
+    environment: String,
+    plan_hash: String,
+    principal_id: crate::domain::access::PrincipalId,
+}
+
+struct ActiveRollout {
+    key: RolloutKey,
+    active: usize,
+    _engine: LaneTurn,
+    _values: LaneTurn,
+    slots: Arc<tokio::sync::Semaphore>,
+    stacks: std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>,
+}
+
+#[derive(Default)]
+struct RolloutGate {
+    active: std::sync::Mutex<Option<ActiveRollout>>,
+    changed: tokio::sync::Notify,
+}
+
+/// Cancel-safe reference count on an active concurrent rollout turn.
+struct RolloutRef {
+    gate: Arc<RolloutGate>,
+}
+
+impl Drop for RolloutRef {
+    fn drop(&mut self) {
+        let mut guard = self
+            .gate
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(active) = guard.as_mut() {
+            active.active = active.active.saturating_sub(1);
+            if active.active == 0 {
+                *guard = None;
+                self.gate.changed.notify_waiters();
+            }
+        }
+    }
+}
+
+/// Held by one concurrent stack step of an active rollout. When the last
+/// step drops, the underlying exclusive engine+values turn is released.
+struct SharedRolloutTurn {
+    _stacks: Vec<tokio::sync::OwnedMutexGuard<()>>,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    _rollout: RolloutRef,
 }
 
 /// The gate, held. Dropping it lets the next request in.
 struct Turn {
     _engine: Option<LaneTurn>,
     _values: Option<LaneTurn>,
+    _shared: Option<SharedRolloutTurn>,
+}
+
+fn concurrent_rollout_stacks(
+    context: &RemoteRequestContext,
+    method: &RemoteMethod,
+) -> Option<(RolloutKey, Vec<String>)> {
+    use crate::domain::rollout::RolloutStep;
+    let RemoteMethod::Rollout { plan_hash, step } = method else {
+        return None;
+    };
+    let mut stacks = match step {
+        RolloutStep::Start { stack }
+        | RolloutStep::Apply { stack }
+        | RolloutStep::Ahead { stack }
+        | RolloutStep::Job { stack, .. } => vec![stack.clone()],
+        RolloutStep::Stacks { stacks } | RolloutStep::PullStacks { stacks } => stacks.clone(),
+        _ => return None,
+    };
+    stacks.sort();
+    stacks.dedup();
+    let key = RolloutKey {
+        project_id: context.scope.project_id,
+        environment: context.scope.environment.clone(),
+        plan_hash: plan_hash.clone(),
+        principal_id: context.principal_id,
+    };
+    Some((key, stacks))
 }
 
 impl MutationGate {
@@ -109,23 +200,155 @@ impl MutationGate {
         let engine = self.engine.enter(holder.clone(), patience, Duration::ZERO).await?;
         let waited = started.elapsed();
         let values = self.values.enter(holder, patience.saturating_sub(waited), waited).await?;
-        Ok(Turn { _engine: Some(engine), _values: Some(values) })
+        Ok(Turn { _engine: Some(engine), _values: Some(values), _shared: None })
     }
 
     /// Waits for the turn to change containers only, at most `patience`.
     async fn enter_engine(&self, holder: Holder, patience: Duration) -> Result<Turn, MmError> {
         let engine = self.engine.enter(holder, patience, Duration::ZERO).await?;
-        Ok(Turn { _engine: Some(engine), _values: None })
+        Ok(Turn { _engine: Some(engine), _values: None, _shared: None })
     }
 
     /// Waits for the turn to change staged values only, at most `patience`.
     async fn enter_values(&self, holder: Holder, patience: Duration) -> Result<Turn, MmError> {
         let values = self.values.enter(holder, patience, Duration::ZERO).await?;
-        Ok(Turn { _engine: None, _values: Some(values) })
+        Ok(Turn { _engine: None, _values: Some(values), _shared: None })
+    }
+
+    /// Joins an active rollout turn for the same `(project, env, plan_hash,
+    /// principal)` or acquires the exclusive turn to start one.
+    async fn enter_rollout_step(
+        &self,
+        key: RolloutKey,
+        stacks: Vec<String>,
+        holder: Holder,
+        patience: Duration,
+    ) -> Result<Turn, MmError> {
+        let deadline = tokio::time::Instant::now() + patience;
+        let (rollout_ref, slots, stack_locks) = loop {
+            let notified = self.rollout.changed.notified();
+            if let Some(joined) = self.try_join_rollout(&key, &stacks) {
+                break joined;
+            }
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(self.engine.busy(patience));
+            }
+            tokio::select! {
+                () = notified => continue,
+                turn = self.enter(holder.clone(), remaining) => {
+                    let Turn { _engine: Some(engine), _values: Some(values), .. } = turn? else {
+                        return Err(self.engine.busy(patience));
+                    };
+                    break self.install_rollout(key, &stacks, engine, values);
+                }
+            }
+        };
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let Ok(Ok(permit)) = tokio::time::timeout(remaining, slots.acquire_owned()).await else {
+            return Err(self.engine.busy(patience));
+        };
+        let mut guards = Vec::with_capacity(stack_locks.len());
+        for mutex in stack_locks {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            match tokio::time::timeout(remaining, mutex.lock_owned()).await {
+                Ok(guard) => guards.push(guard),
+                Err(_) => return Err(self.engine.busy(patience)),
+            }
+        }
+        Ok(Turn {
+            _engine: None,
+            _values: None,
+            _shared: Some(SharedRolloutTurn {
+                _stacks: guards,
+                _permit: permit,
+                _rollout: rollout_ref,
+            }),
+        })
+    }
+
+    fn try_join_rollout(&self, key: &RolloutKey, stacks: &[String]) -> Option<JoinedRollout> {
+        let mut guard = self
+            .rollout
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let active = guard.as_mut().filter(|active| &active.key == key)?;
+        active.active += 1;
+        let locks = stacks
+            .iter()
+            .map(|stack| {
+                Arc::clone(
+                    active
+                        .stacks
+                        .entry(stack.clone())
+                        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+                )
+            })
+            .collect();
+        Some((
+            RolloutRef {
+                gate: Arc::clone(&self.rollout),
+            },
+            Arc::clone(&active.slots),
+            locks,
+        ))
+    }
+
+    fn install_rollout(
+        &self,
+        key: RolloutKey,
+        stacks: &[String],
+        engine: LaneTurn,
+        values: LaneTurn,
+    ) -> JoinedRollout {
+        let slots = Arc::new(tokio::sync::Semaphore::new(
+            crate::domain::rollout::STACKS_AT_ONCE,
+        ));
+        let mut stack_map = std::collections::HashMap::new();
+        let locks = stacks
+            .iter()
+            .map(|stack| {
+                let mutex = Arc::new(tokio::sync::Mutex::new(()));
+                stack_map.insert(stack.clone(), Arc::clone(&mutex));
+                mutex
+            })
+            .collect();
+        let mut guard = self
+            .rollout
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = Some(ActiveRollout {
+            key,
+            active: 1,
+            _engine: engine,
+            _values: values,
+            slots: Arc::clone(&slots),
+            stacks: stack_map,
+        });
+        drop(guard);
+        self.rollout.changed.notify_waiters();
+        (
+            RolloutRef {
+                gate: Arc::clone(&self.rollout),
+            },
+            slots,
+            locks,
+        )
     }
 
     /// The turn `method` takes.
-    async fn enter_for(&self, method: &RemoteMethod, holder: Holder, patience: Duration) -> Result<Turn, MmError> {
+    async fn enter_for(
+        &self,
+        context: &RemoteRequestContext,
+        method: &RemoteMethod,
+        holder: Holder,
+        patience: Duration,
+    ) -> Result<Turn, MmError> {
+        if let Some((key, stacks)) = concurrent_rollout_stacks(context, method) {
+            return self.enter_rollout_step(key, stacks, holder, patience).await;
+        }
         match method {
             RemoteMethod::StageValues(_) => self.enter_values(holder, patience).await,
             _ => self.enter(holder, patience).await,
@@ -235,7 +458,7 @@ impl RemoteDaemon {
                 since_unix_ms: now_unix_ms()?,
             };
             let patience = timeout.saturating_sub(TURN_MARGIN).max(timeout / 2);
-            Some(self.gate.enter_for(method, holder, patience).await?)
+            Some(self.gate.enter_for(context, method, holder, patience).await?)
         };
         let (capability, service) = method_capability(method);
         let mut needs = vec![(capability, service.map(str::to_owned))];

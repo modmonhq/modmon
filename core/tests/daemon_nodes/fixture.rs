@@ -625,6 +625,7 @@ pub(super) async fn connected_client(
                 client_nonce,
                 expected_daemon_fingerprint: fingerprint,
                 client_version: String::new(),
+                capabilities: Vec::new(),
             },
         },
     )

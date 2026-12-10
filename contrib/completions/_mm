@@ -6756,6 +6756,23 @@ _arguments "${_arguments_options[@]}" : \
 ':node -- The node whose key is replaced:_default' \
 && ret=0
 ;;
+(rotate-psk)
+_arguments "${_arguments_options[@]}" : \
+'(--all)--node=[Rotate every pair involving this node]:NODE:_default' \
+'--root=[Project root or a path inside the project]:PATH:_files' \
+'-e+[Environment to operate on (overrides MM_ENVIRONMENT and default-environment)]:NAME:_default' \
+'--environment=[Environment to operate on (overrides MM_ENVIRONMENT and default-environment)]:NAME:_default' \
+'--runtime=[Ephemeral runtime adapter for this invocation only]:RUNTIME:(podman-compose docker-compose)' \
+'--target=[Ephemeral target name for this invocation only]:NAME:_default' \
+'--mm-home=[Directory containing mm'\''s local state and target catalog]:PATH:_files' \
+'--output=[Human text or machine-readable JSON. JSON errors stay JSON]:OUTPUT:(human json)' \
+'--all[Rotate every unordered pair of nodes in the cluster]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+&& ret=0
+;;
 (help)
 _arguments "${_arguments_options[@]}" : \
 ":: :_mm__subcmd__target__subcmd__mesh__subcmd__help_commands" \
@@ -6773,6 +6790,10 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (rotate)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(rotate-psk)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -7519,6 +7540,10 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (rotate)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(rotate-psk)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -9460,6 +9485,10 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (rotate)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(rotate-psk)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -13796,6 +13825,7 @@ _mm__subcmd__help__subcmd__target__subcmd__mesh_commands() {
     local commands; commands=(
 'status:Show every node'\''s mesh interface and, per peer, its endpoint, last handshake, and traffic. Lists what is wrong with what to do about it, such as the UDP port to open between two hosts. Exits 3 when a node does not answer or the mesh has a problem' \
 'rotate:Replace one node'\''s WireGuard key pair. Without --plan this prints the plan\: the node makes a new key and every other node replaces its one entry for it. Nothing else changes. The private key never leaves the node' \
+'rotate-psk:Immediately rotate per-pair WireGuard pre-shared keys over the mesh using post-quantum ML-KEM-768 key exchange. \`mmd\` already onboards and rotates pair PSKs automatically in the background; use this to rotate on demand right now' \
     )
     _describe -t commands 'mm help target mesh commands' commands "$@"
 }
@@ -13803,6 +13833,11 @@ _mm__subcmd__help__subcmd__target__subcmd__mesh_commands() {
 _mm__subcmd__help__subcmd__target__subcmd__mesh__subcmd__rotate_commands() {
     local commands; commands=()
     _describe -t commands 'mm help target mesh rotate commands' commands "$@"
+}
+(( $+functions[_mm__subcmd__help__subcmd__target__subcmd__mesh__subcmd__rotate-psk_commands] )) ||
+_mm__subcmd__help__subcmd__target__subcmd__mesh__subcmd__rotate-psk_commands() {
+    local commands; commands=()
+    _describe -t commands 'mm help target mesh rotate-psk commands' commands "$@"
 }
 (( $+functions[_mm__subcmd__help__subcmd__target__subcmd__mesh__subcmd__status_commands] )) ||
 _mm__subcmd__help__subcmd__target__subcmd__mesh__subcmd__status_commands() {
@@ -15264,6 +15299,7 @@ _mm__subcmd__target__subcmd__help__subcmd__mesh_commands() {
     local commands; commands=(
 'status:Show every node'\''s mesh interface and, per peer, its endpoint, last handshake, and traffic. Lists what is wrong with what to do about it, such as the UDP port to open between two hosts. Exits 3 when a node does not answer or the mesh has a problem' \
 'rotate:Replace one node'\''s WireGuard key pair. Without --plan this prints the plan\: the node makes a new key and every other node replaces its one entry for it. Nothing else changes. The private key never leaves the node' \
+'rotate-psk:Immediately rotate per-pair WireGuard pre-shared keys over the mesh using post-quantum ML-KEM-768 key exchange. \`mmd\` already onboards and rotates pair PSKs automatically in the background; use this to rotate on demand right now' \
     )
     _describe -t commands 'mm target help mesh commands' commands "$@"
 }
@@ -15271,6 +15307,11 @@ _mm__subcmd__target__subcmd__help__subcmd__mesh_commands() {
 _mm__subcmd__target__subcmd__help__subcmd__mesh__subcmd__rotate_commands() {
     local commands; commands=()
     _describe -t commands 'mm target help mesh rotate commands' commands "$@"
+}
+(( $+functions[_mm__subcmd__target__subcmd__help__subcmd__mesh__subcmd__rotate-psk_commands] )) ||
+_mm__subcmd__target__subcmd__help__subcmd__mesh__subcmd__rotate-psk_commands() {
+    local commands; commands=()
+    _describe -t commands 'mm target help mesh rotate-psk commands' commands "$@"
 }
 (( $+functions[_mm__subcmd__target__subcmd__help__subcmd__mesh__subcmd__status_commands] )) ||
 _mm__subcmd__target__subcmd__help__subcmd__mesh__subcmd__status_commands() {
@@ -15461,6 +15502,7 @@ _mm__subcmd__target__subcmd__mesh_commands() {
     local commands; commands=(
 'status:Show every node'\''s mesh interface and, per peer, its endpoint, last handshake, and traffic. Lists what is wrong with what to do about it, such as the UDP port to open between two hosts. Exits 3 when a node does not answer or the mesh has a problem' \
 'rotate:Replace one node'\''s WireGuard key pair. Without --plan this prints the plan\: the node makes a new key and every other node replaces its one entry for it. Nothing else changes. The private key never leaves the node' \
+'rotate-psk:Immediately rotate per-pair WireGuard pre-shared keys over the mesh using post-quantum ML-KEM-768 key exchange. \`mmd\` already onboards and rotates pair PSKs automatically in the background; use this to rotate on demand right now' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'mm target mesh commands' commands "$@"
@@ -15470,6 +15512,7 @@ _mm__subcmd__target__subcmd__mesh__subcmd__help_commands() {
     local commands; commands=(
 'status:Show every node'\''s mesh interface and, per peer, its endpoint, last handshake, and traffic. Lists what is wrong with what to do about it, such as the UDP port to open between two hosts. Exits 3 when a node does not answer or the mesh has a problem' \
 'rotate:Replace one node'\''s WireGuard key pair. Without --plan this prints the plan\: the node makes a new key and every other node replaces its one entry for it. Nothing else changes. The private key never leaves the node' \
+'rotate-psk:Immediately rotate per-pair WireGuard pre-shared keys over the mesh using post-quantum ML-KEM-768 key exchange. \`mmd\` already onboards and rotates pair PSKs automatically in the background; use this to rotate on demand right now' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'mm target mesh help commands' commands "$@"
@@ -15484,6 +15527,11 @@ _mm__subcmd__target__subcmd__mesh__subcmd__help__subcmd__rotate_commands() {
     local commands; commands=()
     _describe -t commands 'mm target mesh help rotate commands' commands "$@"
 }
+(( $+functions[_mm__subcmd__target__subcmd__mesh__subcmd__help__subcmd__rotate-psk_commands] )) ||
+_mm__subcmd__target__subcmd__mesh__subcmd__help__subcmd__rotate-psk_commands() {
+    local commands; commands=()
+    _describe -t commands 'mm target mesh help rotate-psk commands' commands "$@"
+}
 (( $+functions[_mm__subcmd__target__subcmd__mesh__subcmd__help__subcmd__status_commands] )) ||
 _mm__subcmd__target__subcmd__mesh__subcmd__help__subcmd__status_commands() {
     local commands; commands=()
@@ -15493,6 +15541,11 @@ _mm__subcmd__target__subcmd__mesh__subcmd__help__subcmd__status_commands() {
 _mm__subcmd__target__subcmd__mesh__subcmd__rotate_commands() {
     local commands; commands=()
     _describe -t commands 'mm target mesh rotate commands' commands "$@"
+}
+(( $+functions[_mm__subcmd__target__subcmd__mesh__subcmd__rotate-psk_commands] )) ||
+_mm__subcmd__target__subcmd__mesh__subcmd__rotate-psk_commands() {
+    local commands; commands=()
+    _describe -t commands 'mm target mesh rotate-psk commands' commands "$@"
 }
 (( $+functions[_mm__subcmd__target__subcmd__mesh__subcmd__status_commands] )) ||
 _mm__subcmd__target__subcmd__mesh__subcmd__status_commands() {

@@ -176,6 +176,14 @@ enum MeshCommand {
         #[arg(long)]
         activate: bool,
     },
+    /// Rotate per-pair WireGuard pre-shared keys with one peer or every peer
+    /// immediately over the mesh using ML-KEM-768, and print the new
+    /// fingerprints as JSON.
+    RotatePsk {
+        /// Restrict rotation to this peer node name.
+        #[arg(long, value_name = "PEER")]
+        peer: Option<String>,
+    },
     /// Remove mm0, the stored state, and this host's key pair: for a host
     /// that is no longer a node of the cluster.
     Leave,
@@ -554,6 +562,9 @@ async fn run(
     let keepers = mm::adapters::own_runtime::OwnRuntime::start("mm-ingress")?;
     keepers.spawn(leaving.run());
     keepers.spawn(ingress.run());
+    if let Some(psk) = mm::composition::psk_keeper(&config_for_unsealer) {
+        keepers.spawn(psk.run());
+    }
     let keeping = mm::adapters::own_runtime::OwnRuntime::start("mm-jobs")?;
     keeping.spawn(jobs.run());
     mm::adapters::own_runtime::OwnRuntime::start("mm-openbao")?
@@ -786,6 +797,9 @@ async fn run_mesh(
         }
         MeshCommand::Rotate { stage: true, .. } => key(mesh.stage_key().await?),
         MeshCommand::Rotate { .. } => key(mesh.activate_key().await?),
+        MeshCommand::RotatePsk { peer } => {
+            print_json(&mm::composition::rotate_mesh_psk(config, peer.as_deref()).await)
+        }
         MeshCommand::Leave => print_json(&Ok::<_, mm::MmError>(mesh.leave().await?)),
     }
 }

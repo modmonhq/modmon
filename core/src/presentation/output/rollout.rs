@@ -93,21 +93,7 @@ pub(crate) fn plan_lines(plan: &ClusterDeploymentPlan) -> Vec<String> {
             ));
         }
         for stage in &rollout.stages {
-            if !stage.start_first.is_empty() {
-                lines.push(format!(
-                    "{label}{}: {} start{} before the old container stops (update.order: start-first, or automatic for a service on several nodes)",
-                    stage.stack,
-                    stage.start_first.join(", "),
-                    if stage.start_first.len() == 1 { "s" } else { "" }
-                ));
-            }
-            if !stage.pause_on_failure.is_empty() {
-                lines.push(format!(
-                    "{label}{}: a failure of {} pauses the deployment instead (update.failure: pause)",
-                    stage.stack,
-                    stage.pause_on_failure.join(", ")
-                ));
-            }
+            stage_detail_lines(&mut lines, label, stage);
         }
     }
     let jobs = plan
@@ -139,6 +125,35 @@ pub(crate) fn plan_lines(plan: &ClusterDeploymentPlan) -> Vec<String> {
         ));
     }
     lines
+}
+
+fn stage_detail_lines(
+    lines: &mut Vec<String>,
+    label: &str,
+    stage: &crate::domain::rollout::RolloutStage,
+) {
+    if stage.batches.len() > 1 {
+        let batch_size = stage.batches.iter().map(Vec::len).max().unwrap_or(1);
+        lines.push(format!(
+            "{label}{}: replaces nodes {} at a time (set `update.order: start-first` or `update.parallelism` to replace more together)",
+            stage.stack, batch_size
+        ));
+    }
+    if !stage.start_first.is_empty() {
+        lines.push(format!(
+            "{label}{}: {} start{} before the old container stops (update.order: start-first, or automatic for a service on several nodes)",
+            stage.stack,
+            stage.start_first.join(", "),
+            if stage.start_first.len() == 1 { "s" } else { "" }
+        ));
+    }
+    if !stage.pause_on_failure.is_empty() {
+        lines.push(format!(
+            "{label}{}: a failure of {} pauses the deployment instead (update.failure: pause)",
+            stage.stack,
+            stage.pause_on_failure.join(", ")
+        ));
+    }
 }
 
 /// The lines of a one-host plan that say how long it waits and what it

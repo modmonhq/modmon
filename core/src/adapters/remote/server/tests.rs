@@ -57,6 +57,9 @@
             if context.request_id == uuid::Uuid::from_u128(700) {
                 return Err(unused());
             }
+            if context.request_id == uuid::Uuid::from_u128(701) {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            }
             Ok(workspace_snapshot(context))
         }
 
@@ -509,6 +512,7 @@
                         client_nonce: uuid::Uuid::from_u128(20),
                         expected_daemon_fingerprint: daemon.identity().fingerprint.clone(),
                         client_version: String::new(),
+                        capabilities: Vec::new(),
                     },
                 },
             )
@@ -558,6 +562,7 @@
                     client_nonce: hello_nonce,
                     expected_daemon_fingerprint: fingerprint,
                     client_version: String::new(),
+                    capabilities: Vec::new(),
                 },
             },
         )
@@ -819,6 +824,7 @@
                     client_nonce: hello_nonce,
                     expected_daemon_fingerprint: fingerprint,
                     client_version: String::new(),
+                    capabilities: Vec::new(),
                 },
             },
         )
@@ -935,6 +941,7 @@
                 client_nonce: uuid::Uuid::new_v4(),
                 expected_daemon_fingerprint: expected,
                 client_version: String::new(),
+                capabilities: Vec::new(),
             },
         };
         assert!(serve_frames(&daemon, vec![session(), ClientFrame::Cancel {
@@ -1165,6 +1172,7 @@
                             protocol: PROTOCOL_VERSION,
                             offered: PROTOCOL_VERSION,
                             client_release: String::new(),
+                            multiplex: false,
                         },
                     )
                     .await
@@ -1188,6 +1196,167 @@
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         task.abort();
         assert!(task.await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn multiplexed_session_serves_concurrent_unary_requests_and_cancels_one()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temporary = crate::test_support::tempdir()?;
+        let root = temporary.path().join("project");
+        std::fs::create_dir(&root)?;
+        let root = std::fs::canonicalize(root)?;
+        let uid = rustix::process::getuid().as_raw();
+        let gid = rustix::process::getgid().as_raw();
+        let daemon = RemoteDaemon::new(
+            config(temporary.path(), &root, uid, gid)?,
+            Arc::new(FakeUseCases {
+                cancelled: Arc::new(AtomicBool::new(false)),
+            }),
+        )?;
+        let fingerprint = daemon.identity().fingerprint.clone();
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let server_task = tokio::spawn(async move {
+            let (mut reader, mut writer) = tokio::io::split(server);
+            daemon.serve(&mut reader, &mut writer).await
+        });
+        let (mut client_read, mut client_write) = tokio::io::split(client);
+
+        write_frame(
+            &mut client_write,
+            &ClientFrame::RelaySession {
+                version: PROTOCOL_VERSION,
+                key_fingerprint: ops_fingerprint(),
+                source: "127.0.0.1 1 127.0.0.1 2".to_owned(),
+                session_id: uuid::Uuid::new_v4(),
+            },
+        )
+        .await?;
+        write_frame(
+            &mut client_write,
+            &ClientFrame::Hello {
+                version: PROTOCOL_VERSION,
+                minimum: MINIMUM_PROTOCOL_VERSION,
+                hello: ClientHello {
+                    client_nonce: uuid::Uuid::new_v4(),
+                    expected_daemon_fingerprint: fingerprint,
+                    client_version: "1.2.0".to_owned(),
+                    capabilities: vec![crate::domain::remote::MULTIPLEX_CAPABILITY.to_owned()],
+                },
+            },
+        )
+        .await?;
+        let hello = read_frame::<_, ServerFrame>(&mut client_read)
+            .await?
+            .ok_or("missing server hello")?;
+        match hello {
+            ServerFrame::Hello { hello, .. } => {
+                assert!(
+                    hello
+                        .capabilities
+                        .iter()
+                        .any(|cap| cap == crate::domain::remote::MULTIPLEX_CAPABILITY)
+                );
+            }
+            other => return Err(format!("expected server hello, got {other:?}").into()),
+        }
+
+        let deadline = chrono::Utc::now().timestamp_millis() + 30_000;
+        let slow_id = uuid::Uuid::from_u128(701);
+        let fast_id = uuid::Uuid::from_u128(702);
+        let after_id = uuid::Uuid::from_u128(703);
+
+        // Send a slow request followed immediately by a fast request on the same session.
+        write_frame(
+            &mut client_write,
+            &ClientFrame::Request {
+                version: PROTOCOL_VERSION,
+                request_id: slow_id,
+                operation_nonce: uuid::Uuid::new_v4(),
+                deadline_unix_ms: deadline,
+                scope: remote_scope(root.clone()),
+                method: Box::new(RemoteMethod::Status),
+            },
+        )
+        .await?;
+        write_frame(
+            &mut client_write,
+            &ClientFrame::Request {
+                version: PROTOCOL_VERSION,
+                request_id: fast_id,
+                operation_nonce: uuid::Uuid::new_v4(),
+                deadline_unix_ms: deadline,
+                scope: remote_scope(root.clone()),
+                method: Box::new(RemoteMethod::Status),
+            },
+        )
+        .await?;
+
+        // The fast request must overtake the slow one.
+        let first = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            read_frame::<_, ServerFrame>(&mut client_read),
+        )
+        .await??
+        .ok_or("missing fast response")?;
+        match first {
+            ServerFrame::Result { request_id, .. } => assert_eq!(request_id, fast_id),
+            other => return Err(format!("expected fast result, got {other:?}").into()),
+        }
+
+        // Cancelling the slow request stops it cleanly without tearing down the session.
+        write_frame(
+            &mut client_write,
+            &ClientFrame::Cancel {
+                version: PROTOCOL_VERSION,
+                request_id: slow_id,
+            },
+        )
+        .await?;
+        let cancelled = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            read_frame::<_, ServerFrame>(&mut client_read),
+        )
+        .await??
+        .ok_or("missing cancelled response")?;
+        match cancelled {
+            ServerFrame::Error {
+                request_id, error, ..
+            } => {
+                assert_eq!(request_id, Some(slow_id));
+                assert_eq!(error.code, "MM_CANCELLED");
+            }
+            other => return Err(format!("expected cancel error, got {other:?}").into()),
+        }
+
+        // Another request on the same multiplexed session still succeeds.
+        write_frame(
+            &mut client_write,
+            &ClientFrame::Request {
+                version: PROTOCOL_VERSION,
+                request_id: after_id,
+                operation_nonce: uuid::Uuid::new_v4(),
+                deadline_unix_ms: deadline,
+                scope: remote_scope(root),
+                method: Box::new(RemoteMethod::Status),
+            },
+        )
+        .await?;
+        let third = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            read_frame::<_, ServerFrame>(&mut client_read),
+        )
+        .await??
+        .ok_or("missing third response")?;
+        match third {
+            ServerFrame::Result { request_id, .. } => assert_eq!(request_id, after_id),
+            other => return Err(format!("expected third result, got {other:?}").into()),
+        }
+
+        drop(client_write);
+        drop(client_read);
+        let served = tokio::time::timeout(std::time::Duration::from_secs(2), server_task).await??;
+        assert!(served.is_ok(), "{served:?}");
         Ok(())
     }
 
@@ -1334,6 +1503,7 @@
                     client_nonce,
                     expected_daemon_fingerprint: fingerprint,
                     client_version: String::new(),
+                    capabilities: Vec::new(),
                 },
             },
         )

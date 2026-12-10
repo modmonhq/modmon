@@ -99,6 +99,9 @@ pub(super) fn parse(configuration: &str) -> Option<MeshState> {
         port: 0,
         mtu: 0,
         peers: Vec::new(),
+        psk_enabled: None,
+        psk_required: false,
+        psk_rotate_every_seconds: None,
     };
     let mut in_peer = false;
     for line in configuration.lines() {
@@ -110,6 +113,8 @@ pub(super) fn parse(configuration: &str) -> Option<MeshState> {
                 public_key: String::new(),
                 endpoint: String::new(),
                 allowed_ips: Vec::new(),
+                psk_id: None,
+                psk_rotated_at_unix_ms: None,
             });
             continue;
         }

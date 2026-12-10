@@ -112,6 +112,11 @@ pub struct DeployConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 1000))]
     pub failure_log_lines: Option<u32>,
+    /// Default drain duration for leaving containers in this environment
+    /// when a service sets no `drain:` of its own, such as `5s` or `15s`.
+    /// Defaults to `60s`; at most `15m`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drain: Option<DurationSpec>,
 }
 
 impl DeployConfig {
@@ -168,5 +173,10 @@ impl DeployConfig {
             Some(lines) if (1..=MAX_FAILURE_LOG_LINES).contains(&lines) => Ok(lines),
             Some(_) => Err(format!("must be between 1 and {MAX_FAILURE_LOG_LINES}")),
         }
+    }
+
+    /// The configured environment default drain duration, or the default (`60s`).
+    pub fn drain(config: Option<&Self>) -> Result<Duration, String> {
+        crate::domain::leaving::drain_of(config.and_then(|deploy| deploy.drain.as_ref()))
     }
 }

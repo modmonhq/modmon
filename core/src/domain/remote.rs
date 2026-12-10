@@ -21,6 +21,11 @@ pub const PROTOCOL_VERSION: u16 = 1;
 /// breaking release.
 pub const MINIMUM_PROTOCOL_VERSION: u16 = 1;
 
+/// Session capability agreed in `ClientHello` / `ServerHello`: keep one
+/// relay session open for multiple concurrent unary requests keyed by
+/// `request_id`.
+pub const MULTIPLEX_CAPABILITY: &str = "multiplex";
+
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_STREAM_FRAMES: u64 = 1_000_000;
 pub const MAX_STREAM_BYTES: u64 = 256 * 1024 * 1024;
@@ -71,6 +76,9 @@ pub struct ClientHello {
     /// The client's release of mm, such as `0.1.1`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub client_version: String,
+    /// Optional session capabilities this client supports (e.g. `multiplex`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -80,6 +88,9 @@ pub struct ServerHello {
     pub daemon_version: String,
     pub daemon_fingerprint: String,
     pub instance_id: Uuid,
+    /// Session capabilities both sides agreed on for this session.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

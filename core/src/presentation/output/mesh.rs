@@ -77,14 +77,22 @@ fn write_mesh_node(
     .map_err(output_error)?;
     writeln!(
         writer,
-        "    {:<16} {:<26} {:<12} {:>10} {:>10}",
-        "PEER", "ENDPOINT", "HANDSHAKE", "RECEIVED", "SENT"
+        "    {:<16} {:<26} {:<12} {:<16} {:>10} {:>10}",
+        "PEER", "ENDPOINT", "HANDSHAKE", "PSK", "RECEIVED", "SENT"
     )
     .map_err(output_error)?;
     for peer in &status.peers {
+        let psk = if peer.preshared_key {
+            match &peer.psk_id {
+                Some(id) => format!("keyed ({})", &id[..id.len().min(8)]),
+                None => "keyed".to_owned(),
+            }
+        } else {
+            "unkeyed".to_owned()
+        };
         writeln!(
             writer,
-            "    {:<16} {:<26} {:<12} {:>10} {:>10}",
+            "    {:<16} {:<26} {:<12} {:<16} {:>10} {:>10}",
             terminal_safe(
                 &peer
                     .name
@@ -102,6 +110,7 @@ fn write_mesh_node(
             } else {
                 "not applied".to_owned()
             },
+            terminal_safe(&psk),
             bytes(peer.received_bytes),
             bytes(peer.sent_bytes),
         )
@@ -254,6 +263,38 @@ pub(crate) fn write_mesh_rotation_result(
     );
     let stdout = crate::presentation::record::stdout();
     write_terminal_safe_multiline(&mut stdout.lock(), &text)
+}
+
+pub(crate) fn write_mesh_psk_rotation(
+    outcomes: &[crate::app::PskRotationOutcome],
+    format: OutputFormat,
+) -> Result<(), MmError> {
+    if format == OutputFormat::Json {
+        return write_json(&outcomes);
+    }
+    let stdout = crate::presentation::record::stdout();
+    let mut writer = stdout.lock();
+    if outcomes.is_empty() {
+        return writeln!(writer, "No mesh pair pre-shared keys were rotated.")
+            .map_err(output_error);
+    }
+    writeln!(
+        writer,
+        "Rotated {} WireGuard mesh pre-shared key pair(s):",
+        outcomes.len()
+    )
+    .map_err(output_error)?;
+    for outcome in outcomes {
+        writeln!(
+            writer,
+            "  {} <-> {}  psk {}",
+            terminal_safe(&outcome.node),
+            terminal_safe(&outcome.peer),
+            terminal_safe(&outcome.psk_id)
+        )
+        .map_err(output_error)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

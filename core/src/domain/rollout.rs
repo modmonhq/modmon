@@ -46,14 +46,15 @@ pub use unchanged::{
 #[path = "rollout/waves.rs"]
 mod waves;
 pub use waves::{
-    STACKS_AT_ONCE, check_pull_layers, check_waves, pull_layers_of, share_same_wave, shares_a_wave,
-    waves_of, waves_of_with,
+    STACKS_AT_ONCE, check_after, check_pull_layers, check_waves, planned_after, pull_layers_of,
+    share_same_wave, shares_a_wave, waves_of, waves_of_with,
 };
 #[path = "rollout/versions.rs"]
 mod versions;
 pub use versions::{
-    BATCHED_WAVES_STEP, DAEMON_ROLLOUT_STEPS, NEWER_ROLLOUT_STEPS, NodeSteps, PULL_STACKS_STEP,
-    knows_batched_waves, knows_newer_steps, knows_pull_stacks,
+    BATCHED_WAVES_STEP, CONCURRENT_STACKS_STEP, DAEMON_ROLLOUT_STEPS, NEWER_ROLLOUT_STEPS,
+    NodeSteps, PULL_STACKS_STEP, knows_batched_waves, knows_concurrent_stacks, knows_newer_steps,
+    knows_pull_stacks,
 };
 #[path = "rollout/steps.rs"]
 mod steps;
@@ -200,6 +201,13 @@ impl RolloutPolicy {
                     .as_secs(),
             ),
         };
+        let env_drain =
+            match deploy.and_then(|deploy| deploy.drain.as_ref()) {
+                None => None,
+                Some(_) => Some(DeployConfig::drain(deploy).map_err(|problem| {
+                    format!("environments.{environment}.deploy.drain {problem}")
+                })?),
+            };
         let mut services = Vec::new();
         let mut drains = Vec::new();
         for (module_name, module) in &config.modules {
@@ -207,11 +215,13 @@ impl RolloutPolicy {
                 if !service.is_active(environment) {
                     continue;
                 }
-                if let Some(spec) = &service.drain {
-                    let drain =
-                        crate::domain::leaving::drain_of(Some(spec)).map_err(|problem| {
-                            format!("modules.{module_name}.services.{name}.drain {problem}")
-                        })?;
+                let effective_drain = match &service.drain {
+                    Some(spec) => Some(crate::domain::leaving::drain_of(Some(spec)).map_err(
+                        |problem| format!("modules.{module_name}.services.{name}.drain {problem}"),
+                    )?),
+                    None => env_drain,
+                };
+                if let Some(drain) = effective_drain {
                     drains.push(ServiceDrain {
                         stack: service.stack.clone(),
                         service: name.clone(),
@@ -492,6 +502,15 @@ pub struct ClusterRollout {
     /// unless every node's `mmd` knows the `stacks` step.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waves: Vec<Vec<usize>>,
+    /// Every node supports concurrent independent stack steps within the same
+    /// running rollout (`concurrent_stacks`), so the client schedules ready
+    /// stages dynamically as their `after:` dependencies complete.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub concurrent_stages: bool,
+    /// Transitive `after:` dependencies between planned stages, populated
+    /// when `concurrent_stages` is set.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub after: BTreeMap<String, BTreeSet<String>>,
     /// The nodes whose `mmd` is too old for the newer steps, with its
     /// release, for the plan to say so. Not part of the plan.
     #[serde(skip)]
@@ -666,6 +685,8 @@ impl ClusterRollout {
             pull_first: false,
             pull_layers: Vec::new(),
             waves: Vec::new(),
+            concurrent_stages: false,
+            after: BTreeMap::new(),
             older_nodes: Vec::new(),
         }
     }
@@ -684,27 +705,7 @@ impl ClusterRollout {
         nodes: &[NodeSteps],
         after: &BTreeMap<String, BTreeSet<String>>,
     ) -> Self {
-        self.older_nodes = nodes
-            .iter()
-            .filter(|node| !knows_newer_steps(&node.steps))
-            .map(|node| (node.node.clone(), node.daemon_version.clone()))
-            .collect();
-        let newer = self.older_nodes.is_empty();
-        let batched = newer && nodes.iter().all(|node| knows_batched_waves(&node.steps));
-        let pull_stacks = newer && nodes.iter().all(|node| knows_pull_stacks(&node.steps));
-        let pull_layers = pull_layers_of(&self.stages, after);
-        if pull_layers.is_empty() {
-            self.pull_first = newer && !self.stages.is_empty();
-            self.pull_layers = Vec::new();
-        } else {
-            self.pull_first = false;
-            self.pull_layers = if pull_stacks { pull_layers } else { Vec::new() };
-        }
-        self.waves = if newer {
-            waves_of_with(&self.stages, after, batched)
-        } else {
-            Vec::new()
-        };
+        waves::plan_for_daemons(&mut self, nodes, after);
         self
     }
 

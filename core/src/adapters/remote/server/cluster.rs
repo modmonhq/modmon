@@ -449,6 +449,12 @@ impl RemoteDaemon {
                         rollout.pull_first,
                         &rollout.stages,
                         &after,
+                    )?;
+                    crate::domain::rollout::check_after(
+                        rollout.concurrent_stages,
+                        &rollout.after,
+                        &rollout.stages,
+                        &after,
                     )
                 })
                 .map_err(|message| MmError::Security {

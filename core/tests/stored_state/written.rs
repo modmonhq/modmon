@@ -892,7 +892,12 @@ fn host_cluster(state: &Path) -> TestResult {
                 public_key: "Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3JhdWx0Z2FycGx5Zj0=".to_owned(),
                 endpoint: "app-2.example.test:51820".to_owned(),
                 allowed_ips: vec!["10.90.0.2/32".parse()?],
+                psk_id: None,
+                psk_rotated_at_unix_ms: None,
             }],
+            psk_enabled: None,
+            psk_required: false,
+            psk_rotate_every_seconds: None,
         },
     )?;
     write_json(

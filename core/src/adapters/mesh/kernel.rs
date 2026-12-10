@@ -34,6 +34,8 @@ pub(super) struct KernelPeer {
     pub received_bytes: u64,
     pub sent_bytes: u64,
     pub keepalive: Option<u16>,
+    /// Non-secret 16-hex BLAKE3 fingerprint of the peer's kernel PSK, if set.
+    pub preshared_key_id: Option<String>,
 }
 
 #[derive(Clone)]
@@ -102,6 +104,26 @@ impl Kernel {
 
     pub(super) async fn wg(&self, arguments: &[&str]) -> Result<(), MmError> {
         self.output("wg", arguments).await.map(drop)
+    }
+
+    /// Applies a peer's pre-shared key by reading from its `0600` file path;
+    /// raw PSK bytes never appear on the process command line.
+    pub(super) async fn set_peer_preshared_key(
+        &self,
+        interface: &str,
+        peer_public_key: &str,
+        psk_path: &Path,
+    ) -> Result<(), MmError> {
+        let path_text = psk_path.to_string_lossy().into_owned();
+        self.wg(&[
+            "set",
+            interface,
+            "peer",
+            peer_public_key,
+            "preshared-key",
+            &path_text,
+        ])
+        .await
     }
 
     pub(super) async fn set_private_key(
@@ -307,6 +329,22 @@ impl Kernel {
                     ..KernelPeer::default()
                 });
                 read_field(peer, field, &values);
+            }
+        }
+        // Read pre-shared keys into a zeroizing buffer and immediately reduce
+        // each non-empty entry to its non-secret 16-hex BLAKE3 fingerprint.
+        if let Ok(output) = self
+            .run("wg", &["show", interface, "preshared-keys"], None)
+            .await
+            && output.success()
+        {
+            for line in output.stdout.lines().filter(|line| !line.trim().is_empty()) {
+                let mut columns = line.split('\t');
+                let key = columns.next().unwrap_or_default();
+                let raw = columns.next().unwrap_or_default().trim();
+                if let Some(peer) = peers.get_mut(key) {
+                    peer.preshared_key_id = crate::domain::mesh::psk_id(raw);
+                }
             }
         }
         Ok(order

@@ -34,7 +34,7 @@ mod reading;
 mod rotation;
 #[path = "cluster_setup/secret_store.rs"]
 mod secret_store;
-pub use rotation::MeshRotationRequest;
+pub use rotation::{MeshRotationRequest, PskRotationOutcome};
 #[path = "cluster_setup/steps.rs"]
 mod steps;
 #[path = "cluster_setup/storage.rs"]

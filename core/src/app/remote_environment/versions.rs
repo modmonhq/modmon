@@ -40,21 +40,43 @@ impl RemoteEnvironment {
     }
 
     /// Refuses to plan for a host whose `mmd` the pin leaves out. The hosts
-    /// are asked only when a pin is set. A host that does not answer is
-    /// left to the plan, which says so in its own words.
-    pub(super) async fn check_pinned_hosts(&self, selected: &[&RemoteNode]) -> Result<(), MmError> {
+    /// are asked only when a pin is set and `facts` were not already read
+    /// during push delivery. A host that does not answer is left to the plan,
+    /// which says so in its own words.
+    pub(super) async fn check_pinned_hosts(
+        &self,
+        selected: &[&RemoteNode],
+        facts: Option<&[Option<crate::domain::remote::NodeFacts>]>,
+    ) -> Result<(), MmError> {
         let Some(pin) = &self.version_pin else {
             return Ok(());
         };
-        let reports = join_all(selected.iter().map(|node| self.node_report(node))).await;
-        let problems = reports
-            .iter()
-            .filter(|report| report.state == NodeState::Ready)
-            .filter_map(|report| {
-                pin.check_host(&self.host_label(report), report.mmd_version.as_deref())
-                    .err()
-            })
-            .collect::<Vec<_>>();
+        let problems = if let Some(facts) = facts {
+            selected
+                .iter()
+                .zip(facts)
+                .filter_map(|(node, facts)| {
+                    let facts = facts.as_ref()?;
+                    let label = if self.is_cluster() {
+                        format!("node '{}'", self.name_of(node))
+                    } else {
+                        format!("the host of target '{}'", self.target)
+                    };
+                    pin.check_host(&label, Some(facts.daemon_version.as_str()))
+                        .err()
+                })
+                .collect::<Vec<_>>()
+        } else {
+            let reports = join_all(selected.iter().map(|node| self.node_report(node))).await;
+            reports
+                .iter()
+                .filter(|report| report.state == NodeState::Ready)
+                .filter_map(|report| {
+                    pin.check_host(&self.host_label(report), report.mmd_version.as_deref())
+                        .err()
+                })
+                .collect::<Vec<_>>()
+        };
         if problems.is_empty() {
             Ok(())
         } else {

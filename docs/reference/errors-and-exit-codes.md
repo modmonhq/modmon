@@ -298,7 +298,8 @@ and `MM_SERVICE_NOT_CONVERGED` (a service whose
 containers on a node are not all ready). It also reports what
 `mm target mesh status` finds between the nodes: `MM_MESH_NO_HANDSHAKE` (two
 nodes do not hear each other; the help names the UDP port and both addresses),
-`MM_MESH_PEER_MISSING`, `MM_MESH_KEY_MISMATCH`, `MM_MESH_DRIFT`,
+`MM_MESH_PEER_MISSING`, `MM_MESH_KEY_MISMATCH`, `MM_MESH_PSK_MISMATCH`,
+`MM_MESH_PSK_REQUIRED`, `MM_MESH_DRIFT`,
 `MM_MESH_DOWN`, `MM_MESH_NOT_SET_UP`, the warning `MM_MESH_EXTRA_PEER`, and
 `MM_MESH_GUARD` (the firewall rules that
 [keep the mesh between the hosts](../remote-daemon.md#what-the-mesh-carries)

@@ -8,6 +8,30 @@ use crate::domain::target::TargetTransport;
 
 use super::*;
 
+pub(super) fn automatic_local_ingress_enabled(
+    document: &ConfigDocument,
+    environment: &str,
+    target: &NamedTarget,
+) -> bool {
+    target.definition.transport == TargetTransport::Local
+        && automatic_local_ingress_configured(document, environment)
+}
+
+/// Whether `mm.yaml` gives `environment` automatic local routes, wherever
+/// it runs.
+pub(super) fn automatic_local_ingress_configured(
+    document: &ConfigDocument,
+    environment: &str,
+) -> bool {
+    document.config.project.development_environment.as_deref() == Some(environment)
+        && document.config.ingress.automatic_local != Some(false)
+        && document
+            .config
+            .environments
+            .get(environment)
+            .is_some_and(|environment| environment.automatic_local_ingress != Some(false))
+}
+
 /// Where an environment's stacks run, as far as the policy asks.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct SourceScope {

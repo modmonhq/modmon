@@ -351,6 +351,8 @@ fn a_peer_no_node_matches_is_named_by_its_address() -> TestResult {
         public_key: key(7),
         endpoint: "198.51.100.9:51820".to_owned(),
         allowed_ips: vec!["10.90.0.9/32".parse()?],
+        psk_id: None,
+        psk_rotated_at_unix_ms: None,
     }];
     name_peers(&mut peers, &members());
     assert_eq!(peers[0].name, "10.90.0.9");
@@ -477,6 +479,9 @@ fn peer_status(name: &str, byte: u8, last: u8, age: Option<u64>) -> MeshPeerStat
         received_bytes: 1,
         sent_bytes: 1,
         on_interface: true,
+        preshared_key: false,
+        psk_id: None,
+        psk_rotated_at_unix_ms: None,
     }
 }
 
@@ -497,6 +502,7 @@ fn node_report(name: &str, byte: u8, last: u8, peers: Vec<MeshPeerStatus>) -> Me
             public_key: Some(key(byte)),
             peers,
             guard_drift: Vec::new(),
+            psk_required: false,
         }),
     }
 }
@@ -884,5 +890,54 @@ fn setup_refuses_another_build_of_the_same_release_unless_asked() -> TestResult 
     );
     assert!(notices[1].starts_with("app-2 runs this release of mm"));
     assert!(notices[2].starts_with("app-3 runs this release of mm"));
+    Ok(())
+}
+
+#[test]
+fn mesh_diagnostics_report_psk_mismatch_and_missing_required_psk() -> TestResult {
+    // Case 1: app-1 and app-2 disagree on their PSK id -> MM_MESH_PSK_MISMATCH.
+    let mut mismatch = healthy(10);
+    if let Some(peer) = peer_of(&mut mismatch, 0, 0) {
+        peer.preshared_key = true;
+        peer.psk_id = Some("aaaaaaaaaaaaaaaa".to_owned());
+    }
+    if let Some(peer) = peer_of(&mut mismatch, 1, 0) {
+        peer.preshared_key = true;
+        peer.psk_id = Some("bbbbbbbbbbbbbbbb".to_owned());
+    }
+    let problems = mesh_diagnostics("production", &mismatch);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.code == "MM_MESH_PSK_MISMATCH" && p.severity == Severity::Error),
+        "{problems:#?}"
+    );
+
+    // Case 2: required PSK missing on app-1 <-> db-1 -> MM_MESH_PSK_REQUIRED.
+    let mut missing = healthy(10);
+    for node in &mut missing {
+        if let Some(status) = node.status.as_mut() {
+            status.psk_required = true;
+            for peer in &mut status.peers {
+                peer.preshared_key = true;
+                peer.psk_id = Some("cccccccccccccccc".to_owned());
+            }
+        }
+    }
+    if let Some(peer) = peer_of(&mut missing, 0, 1) {
+        peer.preshared_key = false;
+        peer.psk_id = None;
+    }
+    if let Some(peer) = peer_of(&mut missing, 2, 0) {
+        peer.preshared_key = false;
+        peer.psk_id = None;
+    }
+    let problems = mesh_diagnostics("production", &missing);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.code == "MM_MESH_PSK_REQUIRED" && p.severity == Severity::Error),
+        "{problems:#?}"
+    );
     Ok(())
 }

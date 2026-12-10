@@ -313,4 +313,111 @@ impl ClusterSetupService {
             updated_peers,
         })
     }
+
+    /// Triggers immediate post-quantum pre-shared key rotation across the
+    /// cluster's WireGuard mesh (either for every peer of `node_filter`, or
+    /// for every unordered pair of nodes when `node_filter` is `None`).
+    pub async fn rotate_mesh_psk(
+        &self,
+        start: &std::path::Path,
+        environment: Option<&str>,
+        node_filter: Option<&str>,
+    ) -> Result<Vec<PskRotationOutcome>, MmError> {
+        let document = self.dependencies.documents.load_from(start)?;
+        let env_name = crate::domain::config::resolve_environment(&document, environment)?;
+        let (_, target) = cluster_target(&document, &env_name).ok_or_else(|| {
+            target_error(format!(
+                "environment '{env_name}' does not target a cluster with `nodes:`"
+            ))
+        })?;
+        let MeshConfig::Wireguard(_) = &target.cluster.mesh else {
+            return Err(target_error(
+                "this target uses an existing private interface, not a WireGuard mesh".to_owned(),
+            ));
+        };
+        if let Some(wanted) = node_filter
+            && !target.nodes.iter().any(|n| n.name == wanted)
+        {
+            return Err(target_error(format!(
+                "node '{wanted}' is not declared under this target's nodes:"
+            )));
+        }
+        let mut jobs: Vec<(ClusterNodeConnection, Option<String>)> = Vec::new();
+        if let Some(wanted) = node_filter {
+            let node = target
+                .nodes
+                .iter()
+                .find(|n| n.name == wanted)
+                .ok_or_else(|| target_error(format!("node '{wanted}' not found")))?;
+            jobs.push((self.recorded_connection(target, node)?, None));
+        } else {
+            let mut names = target
+                .nodes
+                .iter()
+                .map(|n| n.name.as_str())
+                .collect::<Vec<_>>();
+            names.sort_unstable();
+            // Every unordered pair {A, B} with A < B is rotated once by A.
+            for (index, initiator) in names.iter().enumerate() {
+                if index + 1 >= names.len() {
+                    continue;
+                }
+                let Some(node) = target.nodes.iter().find(|n| n.name == *initiator) else {
+                    continue;
+                };
+                let conn = self.recorded_connection(target, node)?;
+                for peer in &names[index + 1..] {
+                    jobs.push((conn.clone(), Some((*peer).to_owned())));
+                }
+            }
+        }
+        let results = futures_util::future::join_all(jobs.into_iter().map(|(conn, peer)| {
+            let shell = &self.dependencies.shell;
+            async move {
+                let command = match &peer {
+                    Some(peer_name) => mmd(&["mesh", "rotate-psk", "--peer", peer_name]),
+                    None => mmd(&["mesh", "rotate-psk"]),
+                };
+                let output = shell.run(&conn, &command, None).await?;
+                let pairs: Vec<RotatedPairReply> =
+                    parse(&output, &conn.name, "pre-shared key rotation")?;
+                Ok::<_, MmError>(
+                    pairs
+                        .into_iter()
+                        .map(|pair| PskRotationOutcome {
+                            node: conn.name.clone(),
+                            peer: pair.peer,
+                            psk_id: pair.psk_id,
+                            rotated_at_unix_ms: pair.rotated_at_unix_ms,
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            }
+        }))
+        .await;
+        let mut outcomes = Vec::new();
+        for batch in results {
+            outcomes.extend(batch?);
+        }
+        outcomes.sort_by(|a, b| (&a.node, &a.peer).cmp(&(&b.node, &b.peer)));
+        Ok(outcomes)
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct RotatedPairReply {
+    peer: String,
+    psk_id: String,
+    rotated_at_unix_ms: i64,
+}
+
+/// Non-secret summary of one pair whose WireGuard PSK was rotated on demand.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct PskRotationOutcome {
+    pub node: String,
+    pub peer: String,
+    pub psk_id: String,
+    pub rotated_at_unix_ms: i64,
 }

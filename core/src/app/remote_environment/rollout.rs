@@ -41,6 +41,8 @@ const DISCOVERY_LOOK: Duration = Duration::from_millis(250);
 
 type Outcome = NodeApplyOutcome<DeploymentResult>;
 
+#[path = "rollout_dag.rs"]
+mod dag;
 #[path = "rollout_jobs.rs"]
 mod jobs;
 #[path = "rollout_pull.rs"]
@@ -439,126 +441,16 @@ impl Walk<'_> {
         if let Some(fault) = self.stage_jobs(stage).await {
             return Some(fault);
         }
+        let tracker = dag::BeginTracker::new(self.nodes.len(), &self.begun);
+        let mut fault = None;
         for batch in &stage.batches {
-            let indices = batch
-                .iter()
-                .filter_map(|name| {
-                    self.nodes
-                        .iter()
-                        .position(|node| node.name.as_deref() == Some(name.as_str()))
-                })
-                .collect::<Vec<_>>();
-            let steps = join_all(
-                indices
-                    .iter()
-                    .map(|index| self.roll_node(stage, *index, self.begun.contains(index))),
-            )
-            .await;
-            let mut fault = None;
-            for step in steps {
-                if step.began && !self.begun.contains(&step.index) {
-                    self.begun.push(step.index);
-                }
-                fault = fault.or(step.fault);
-            }
-            if fault.is_some() {
-                return fault;
+            if let Some(stopped) = self.run_stage_batch(&tracker, stage, batch).await {
+                fault = Some(stopped);
+                break;
             }
         }
-        None
-    }
-
-    /// One node's turn with one stack: begin if it has not, the new
-    /// containers of `start-first` services, then the stack. After each
-    /// change, every node has to resolve the node's new containers.
-    async fn roll_node(&self, stage: &RolloutStage, index: usize, begun: bool) -> NodeStep {
-        let fault = |began: bool, service: Option<String>, text: String| NodeStep {
-            index,
-            began,
-            fault: Some(Fault {
-                index,
-                stack: Some(stage.stack.clone()),
-                service,
-                text,
-                log: Vec::new(),
-                undone: false,
-                preparing: false,
-                code: None,
-            }),
-        };
-        if !begun {
-            self.say(index, ProgressStep::Preparing);
-            // A node that did not say it began may have begun all the
-            // same; it is asked to roll back like the others.
-            if let Err(error) = self.step(index, RolloutStep::Begin, SETUP_PATIENCE).await {
-                let mut step = fault(true, None, format!("while preparing: {error}"));
-                if let Some(fault) = &mut step.fault {
-                    fault.preparing = true;
-                    fault.code = Some(error.code().to_owned());
-                }
-                return step;
-            }
-        }
-        let patience = self.stack_patience();
-        let stack = || stage.stack.clone();
-        let mut turns = Vec::new();
-        if !stage.start_first.is_empty() {
-            let what = ProgressStep::Note(format!("{}: start-first", stack()));
-            turns.push((what, RolloutStep::Start { stack: stack() }));
-        }
-        turns.push((
-            ProgressStep::Stack(stack()),
-            RolloutStep::Apply { stack: stack() },
-        ));
-        for (what, turn) in turns {
-            let applying = matches!(turn, RolloutStep::Apply { .. });
-            if applying {
-                self.say(index, what.clone());
-            }
-            let addresses = match self.step(index, turn, patience).await {
-                Ok(next @ RolloutAnswer::Started { .. }) => self.started_next(index, stack(), next),
-                Ok(RolloutAnswer::Applied { addresses }) => addresses,
-                Ok(RolloutAnswer::Failed(failure)) => {
-                    let mut step = fault(true, failure.service.clone(), failure.to_string());
-                    if let Some(fault) = &mut step.fault {
-                        fault.log = failure.log;
-                        fault.code = failure.code;
-                    }
-                    return step;
-                }
-                Ok(_) => {
-                    return fault(
-                        true,
-                        None,
-                        "the node gave another answer than a stack step's".to_owned(),
-                    );
-                }
-                Err(error) => {
-                    // A timeout of the client's names its step already.
-                    let text = if matches!(error, MmError::Timeout { .. }) {
-                        error.to_string()
-                    } else {
-                        format!("during {what}: {error}")
-                    };
-                    let mut step = fault(true, None, text);
-                    if let Some(fault) = &mut step.fault {
-                        fault.code = Some(error.code().to_owned());
-                    }
-                    return step;
-                }
-            };
-            if let Err(problem) = self.resolved_everywhere(&addresses).await {
-                return fault(true, None, format!("stack '{}': {problem}", stage.stack));
-            }
-            if applying {
-                self.say(index, ProgressStep::Healthy(stack()));
-            }
-        }
-        NodeStep {
-            index,
-            began: true,
-            fault: None,
-        }
+        self.begun = tracker.into_begun();
+        fault
     }
 
     /// Waits until every node that holds a part of the networks resolves

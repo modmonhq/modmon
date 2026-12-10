@@ -41,12 +41,86 @@ pub(crate) struct DocumentCompilation<'a> {
     pub start_probes: bool,
 }
 
+struct StackCompileContext<'a> {
+    input: &'a DocumentCompilation<'a>,
+    host: super::user_namespace::ServiceHost<'a>,
+    active_mounts: BTreeMap<String, crate::domain::development_mount::DevelopmentMountConfig>,
+    scope: SourceScope,
+    project_slug: Option<ProjectSlug>,
+}
+
 /// Compiles every stack. On a cluster node the configuration is the node's
 /// view, so a stack holds only the services placed there; the notes say
 /// what that left out.
 pub(crate) fn compile_document_for(
     input: DocumentCompilation<'_>,
 ) -> Result<(Vec<CompiledStackArtifact>, PlacementNotes), MmError> {
+    let scope = SourceScope::compiling(input.document, input.environment, input.target);
+    let context = StackCompileContext {
+        input: &input,
+        host: super::user_namespace::ServiceHost::of(&input),
+        active_mounts: crate::app::development_mount::active_mounts(
+            input.document,
+            input.environment,
+            input.target.definition.transport == crate::domain::target::TargetTransport::Local,
+        )?,
+        scope,
+        project_slug: scope
+            .automatic_local_ingress()
+            .then(|| canonical_project_slug(input.document))
+            .transpose()?,
+    };
+    let stacks = input.document.config.stacks.iter().collect::<Vec<_>>();
+    let compiled = compile_stacks_in_order(&context, &stacks)?;
+    let mut artifacts = Vec::with_capacity(stacks.len());
+    let mut notes = PlacementNotes::default();
+    for (artifact, stack_notes) in compiled {
+        notes.merge(stack_notes);
+        if let Some(artifact) = artifact {
+            artifacts.push(artifact);
+        }
+    }
+    Ok((artifacts, notes))
+}
+
+fn compile_stacks_in_order(
+    context: &StackCompileContext<'_>,
+    stacks: &[(&String, &crate::domain::config::StackConfig)],
+) -> Result<Vec<(Option<CompiledStackArtifact>, PlacementNotes)>, MmError> {
+    if stacks.len() <= 1 {
+        return stacks
+            .iter()
+            .map(|(name, stack)| compile_one_stack(context, name, stack))
+            .collect();
+    }
+    let chunk_size = stacks.len().div_ceil(stacks.len().min(4));
+    std::thread::scope(|threads| {
+        let handles = stacks
+            .chunks(chunk_size)
+            .map(|chunk| {
+                threads.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|(name, stack)| compile_one_stack(context, name, stack))
+                        .collect::<Result<Vec<_>, MmError>>()
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut results = Vec::with_capacity(stacks.len());
+        for handle in handles {
+            results.extend(handle.join().map_err(|_| MmError::State {
+                message: "stack compilation worker panicked".to_owned(),
+            })??);
+        }
+        Ok(results)
+    })
+}
+
+fn compile_one_stack(
+    context: &StackCompileContext<'_>,
+    stack_name: &str,
+    stack: &crate::domain::config::StackConfig,
+) -> Result<(Option<CompiledStackArtifact>, PlacementNotes), MmError> {
     let DocumentCompilation {
         document,
         environment,
@@ -54,88 +128,83 @@ pub(crate) fn compile_document_for(
         images,
         middlewares,
         networks,
+        start_probes,
         ..
-    } = input;
-    let host = super::user_namespace::ServiceHost::of(&input);
-    let active_mounts = crate::app::development_mount::active_mounts(
+    } = *context.input;
+    let mut notes = PlacementNotes::default();
+    let compose_project = stack_project_name(document, environment, target, stack_name);
+    notes
+        .projects
+        .insert(stack_name.to_owned(), compose_project.clone());
+    let ingress_routes = resolve_ingress_services(document, environment, stack_name, stack)?;
+    let policy = SourcePolicy::new(
         document,
         environment,
-        target.definition.transport == crate::domain::target::TargetTransport::Local,
+        stack_name,
+        &ingress_routes,
+        context.scope,
+    );
+    let source_files = load_compose_sources(
+        document,
+        stack,
+        &policy,
+        StackPlacement::of(document, stack_name, &mut notes),
     )?;
-    let scope = SourceScope::compiling(document, environment, target);
-    let project_slug = scope
-        .automatic_local_ingress()
-        .then(|| canonical_project_slug(document))
-        .transpose()?;
-    let mut artifacts = Vec::with_capacity(document.config.stacks.len());
-    let mut notes = PlacementNotes::default();
-    for (stack_name, stack) in &document.config.stacks {
-        notes.projects.insert(
-            stack_name.clone(),
-            stack_project_name(document, environment, target, stack_name),
-        );
-        let ingress_routes = resolve_ingress_services(document, environment, stack_name, stack)?;
-        let policy = SourcePolicy::new(document, environment, stack_name, &ingress_routes, scope);
-        let source_files = load_compose_sources(
-            document,
-            stack,
-            &policy,
-            StackPlacement::of(document, stack_name, &mut notes),
-        )?;
-        if !policy.excluded.is_empty() && !sources_have_services(&source_files)? {
-            continue;
-        }
-        let host_network = policy.host_network.services(&source_files)?;
-        let services = compile_services(
-            document,
-            environment,
-            target,
-            stack_name,
-            &source_files,
-            images,
-            &active_mounts,
-        )?;
-        require_deployment_images(document, &services)?;
-        let restart_defaults = services_without_restart(document, stack_name, &source_files)?;
-        let shared = shared_volumes_of(document, environment, stack_name, &source_files)?;
-        let stack_host = host.stack(stack_name, &services, &source_files, &shared)?;
-        notes.note_stack(
-            stack_name,
-            &restart_defaults,
-            &shared,
-            &stack_host.config_files,
-        );
-        notes.note_user_ids(stack_name, &stack_host.user_ids);
-        let routes = stack_routes(
-            StackRouteInput {
-                document,
-                environment,
-                stack_name,
-                services: &services,
-                middlewares,
-            },
-            &ingress_routes,
-            project_slug.as_ref(),
-        )?;
-        artifacts.push(finish_stack_artifact(StackArtifactInput {
-            document,
-            environment,
-            target,
-            stack_name,
-            compose_project_name: stack_project_name(document, environment, target, stack_name),
-            source_files,
-            services,
-            routes,
-            middlewares,
-            networks,
-            restart_defaults,
-            shared,
-            host: stack_host,
-            host_network,
-            start_probes: input.start_probes,
-        })?);
+    if !policy.excluded.is_empty() && !sources_have_services(&source_files)? {
+        return Ok((None, notes));
     }
-    Ok((artifacts, notes))
+    let host_network = policy.host_network.services(&source_files)?;
+    let services = compile_services(
+        document,
+        environment,
+        target,
+        stack_name,
+        &source_files,
+        images,
+        &context.active_mounts,
+    )?;
+    require_deployment_images(document, &services)?;
+    let restart_defaults = services_without_restart(document, stack_name, &source_files)?;
+    let shared = shared_volumes_of(document, environment, stack_name, &source_files)?;
+    let stack_host = context
+        .host
+        .stack(stack_name, &services, &source_files, &shared)?;
+    notes.note_stack(
+        stack_name,
+        &restart_defaults,
+        &shared,
+        &stack_host.config_files,
+    );
+    notes.note_user_ids(stack_name, &stack_host.user_ids);
+    let routes = stack_routes(
+        StackRouteInput {
+            document,
+            environment,
+            stack_name,
+            services: &services,
+            middlewares,
+        },
+        &ingress_routes,
+        context.project_slug.as_ref(),
+    )?;
+    let artifact = finish_stack_artifact(StackArtifactInput {
+        document,
+        environment,
+        target,
+        stack_name,
+        compose_project_name: compose_project,
+        source_files,
+        services,
+        routes,
+        middlewares,
+        networks,
+        restart_defaults,
+        shared,
+        host: stack_host,
+        host_network,
+        start_probes,
+    })?;
+    Ok((Some(artifact), notes))
 }
 
 impl PlacementNotes {
@@ -716,29 +785,8 @@ pub(super) fn canonical_project_slug(document: &ConfigDocument) -> Result<Projec
         .map_err(|message| MmError::Environment { message })
 }
 
-pub(super) fn automatic_local_ingress_enabled(
-    document: &ConfigDocument,
-    environment: &str,
-    target: &NamedTarget,
-) -> bool {
-    target.definition.transport == crate::domain::target::TargetTransport::Local
-        && automatic_local_ingress_configured(document, environment)
-}
-
-/// Whether `mm.yaml` gives `environment` automatic local routes, wherever
-/// it runs.
-pub(super) fn automatic_local_ingress_configured(
-    document: &ConfigDocument,
-    environment: &str,
-) -> bool {
-    document.config.project.development_environment.as_deref() == Some(environment)
-        && document.config.ingress.automatic_local != Some(false)
-        && document
-            .config
-            .environments
-            .get(environment)
-            .is_some_and(|environment| environment.automatic_local_ingress != Some(false))
-}
+#[cfg(test)]
+pub(super) use super::compose_sources::automatic_local_ingress_enabled;
 
 #[cfg(test)]
 mod tests;

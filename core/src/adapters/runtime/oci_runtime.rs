@@ -38,24 +38,51 @@ pub(crate) async fn check_oci_runtime(
     } else {
         podman_knows(engine, runtime).await?;
     }
-    let arguments = [
-        "run",
-        "--rm",
-        "--runtime",
-        runtime,
-        "--network",
-        "none",
-        IMAGE,
-    ]
-    .map(str::to_owned)
-    .to_vec();
+    let arguments = run_arguments(name, runtime);
     engine.engine(arguments, RUN_TIMEOUT).await.map(drop).map_err(|error| {
+        let example = if name == "Docker" {
+            format!("docker run --rm --runtime {runtime} {IMAGE}")
+        } else {
+            format!(
+                "{} --runtime {runtime} run --rm {IMAGE}",
+                name.to_ascii_lowercase()
+            )
+        };
         format!(
-            "a container did not run under '{runtime}': {}. `{} run --rm --runtime {runtime} {IMAGE}` on the host shows the same; fix the runtime or take it out of `runtimes:` in /etc/mm/host.yaml",
+            "a container did not run under '{runtime}': {}. `{example}` on the host shows the same; fix the runtime or take it out of `runtimes:` in /etc/mm/host.yaml",
             said(&error),
-            name.to_ascii_lowercase()
         )
     })
+}
+
+/// Docker takes `--runtime` on `run`, while Podman takes it as a global
+/// option before `run`.
+fn run_arguments(engine_name: &str, runtime: &str) -> Vec<String> {
+    if engine_name == "Docker" {
+        [
+            "run",
+            "--rm",
+            "--runtime",
+            runtime,
+            "--network",
+            "none",
+            IMAGE,
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    } else {
+        [
+            "--runtime",
+            runtime,
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            IMAGE,
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    }
 }
 
 /// Docker Engine lists the runtimes registered with it.
@@ -111,4 +138,37 @@ async fn podman_knows(engine: &dyn ContainerEngine, runtime: &str) -> Result<(),
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::run_arguments;
+
+    #[test]
+    fn docker_puts_runtime_after_run_and_podman_puts_it_before_run() {
+        assert_eq!(
+            run_arguments("Docker", "runsc"),
+            vec![
+                "run",
+                "--rm",
+                "--runtime",
+                "runsc",
+                "--network",
+                "none",
+                "hello-world"
+            ]
+        );
+        assert_eq!(
+            run_arguments("Podman", "runsc"),
+            vec![
+                "--runtime",
+                "runsc",
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "hello-world"
+            ]
+        );
+    }
 }

@@ -70,6 +70,13 @@
             "null"
           ]
         },
+        "drain": {
+          "description": "Default drain duration for leaving containers in this environment\nwhen a service sets no `drain:` of its own, such as `5s` or `15s`.\nDefaults to `60s`; at most `15m`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "failure-log-lines": {
           "description": "How many last lines of a failed container's log a host keeps for\n`mm deploy status` and the deployment's report. The default is 200;\nat most 1000, and never more than 64 KiB.",
           "type": [

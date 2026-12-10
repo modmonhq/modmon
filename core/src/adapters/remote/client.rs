@@ -95,7 +95,7 @@ impl ClientKey {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct SshEndpoint {
     /// How messages name the host: `target 'staging' (host:22)` or
     /// `node 'app-2' (host:22)`.
@@ -110,13 +110,34 @@ struct SshEndpoint {
     user: String,
     host_key: String,
     identity: Option<IdentitySource>,
+    /// Shared 0600 key file for `MM_SSH_KEY`, written once per transport.
+    inline_key_file: Option<std::sync::Arc<tempfile::NamedTempFile>>,
     /// Whether the key is this device's agent key, offered alone.
     agent_key: bool,
     daemon_fingerprint: String,
     /// The connection kept open between requests, when this one may be.
     kept: Option<KeptConnection>,
+    /// Process-scoped ControlMaster used when `kept` is `None`.
+    ephemeral: Option<std::sync::Arc<reuse::EphemeralControl>>,
+    /// Serializes initial master establishment so concurrent startup RPCs
+    /// reuse one handshake instead of racing.
+    connect_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+    /// Persistent multiplexed unary session shared across calls to this host.
+    multiplex: std::sync::Arc<tokio::sync::Mutex<MultiplexSlot>>,
     /// Opens the key when it is one mm keeps the passphrase of.
     keys: ManagedKeys,
+}
+
+impl std::fmt::Debug for SshEndpoint {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SshEndpoint")
+            .field("subject", &self.subject)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("kept", &self.kept)
+            .finish_non_exhaustive()
+    }
 }
 
 /// How a transport authenticates and whether its connection is kept.
@@ -320,26 +341,7 @@ impl SshEndpoint {
             .arg("ServerAliveCountMax=4")
             .arg("-o")
             .arg("TCPKeepAlive=yes");
-        // mm never uses ~/.ssh or an agent: the only credential is the key
-        // it was told to use. A connection is shared only through mm's own
-        // socket, and only for a key that may be kept (`reuse.rs`).
-        match self.kept.as_ref().filter(|_| share) {
-            Some(kept) => {
-                for option in kept.options() {
-                    command.arg("-o").arg(option);
-                }
-                // The connection outlives this command: it must not hold
-                // the directory mm was started in.
-                command.current_dir("/");
-            }
-            None => {
-                command
-                    .arg("-o")
-                    .arg("ControlMaster=no")
-                    .arg("-o")
-                    .arg("ControlPath=none");
-            }
-        }
+        self.apply_sharing_options(&mut command, share);
         for option in [
             "IdentityAgent=none",
             "ForwardAgent=no",
@@ -360,6 +362,33 @@ impl SshEndpoint {
             .stderr(Stdio::piped());
         Ok((command, inline_key))
     }
+
+    fn apply_sharing_options(&self, command: &mut Command, share: bool) {
+        let options = self
+            .kept
+            .as_ref()
+            .filter(|_| share)
+            .map(|kept| kept.options())
+            .or_else(|| {
+                self.ephemeral
+                    .as_ref()
+                    .filter(|_| share)
+                    .map(|ephemeral| ephemeral.options())
+            });
+        if let Some(options) = options {
+            for option in options {
+                command.arg("-o").arg(option);
+            }
+            // The connection may outlive this command: do not hold cwd.
+            command.current_dir("/");
+        } else {
+            command
+                .arg("-o")
+                .arg("ControlMaster=no")
+                .arg("-o")
+                .arg("ControlPath=none");
+        }
+    }
 }
 
 impl SshRemoteTransport {
@@ -377,11 +406,61 @@ impl SshRemoteTransport {
         } else {
             MutationState::NotStarted
         };
-        let phase = self.endpoint.request_phase(&method);
+        let _phase = self.endpoint.request_phase(&method);
+        self.unary_multiplexed(scope, method, timeout, disconnect_state)
+            .await
+    }
+
+    async fn unary_single(
+        &self,
+        scope: RemoteScope,
+        method: RemoteMethod,
+        timeout: Duration,
+        disconnect_state: MutationState,
+    ) -> Result<RemoteResult, MmError> {
         let asked = method.name();
         let (mut connection, request_id) =
             self.open(scope, method, timeout, disconnect_state).await?;
-        let _phase = phase;
+        self.receive_unary(
+            &mut connection,
+            request_id,
+            asked,
+            timeout,
+            disconnect_state,
+        )
+        .await
+    }
+
+    async fn unary_on_connection(
+        &self,
+        mut connection: Connection,
+        scope: RemoteScope,
+        method: RemoteMethod,
+        timeout: Duration,
+        disconnect_state: MutationState,
+    ) -> Result<RemoteResult, MmError> {
+        let asked = method.name();
+        let request_id = connection
+            .ask(scope, method, timeout, disconnect_state)
+            .await?;
+        self.receive_unary(
+            &mut connection,
+            request_id,
+            asked,
+            timeout,
+            disconnect_state,
+        )
+        .await
+    }
+
+    async fn receive_unary(
+        &self,
+        connection: &mut Connection,
+        request_id: uuid::Uuid,
+        asked: &str,
+        timeout: Duration,
+        disconnect_state: MutationState,
+    ) -> Result<RemoteResult, MmError> {
         let frame = tokio::time::timeout(timeout, connection.stdout.next())
             .await
             .map_err(|_| late(&connection.subject, asked, timeout, disconnect_state))??
@@ -470,6 +549,7 @@ impl SshRemoteTransport {
 
 include!("client/endpoint.rs");
 include!("client/connect.rs");
+include!("client/multiplex.rs");
 include!("client/transport.rs");
 include!("client/forward.rs");
 include!("client/deliver.rs");
@@ -481,6 +561,17 @@ use crate::adapters::keys::Askpass;
 use reuse::KeptConnection;
 pub use reuse::{ConnectionReuse, SSH_REUSE_ENVIRONMENT};
 
+/// Kills the `ssh` child process when dropped.
+struct ManagedChild(Child);
+
+impl Drop for ManagedChild {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.start_kill() {
+            tracing::warn!(%error, "SSH relay shutdown failed");
+        }
+    }
+}
+
 struct Connection {
     /// How messages name the host: `node 'app-2' (host:22)`.
     subject: String,
@@ -489,7 +580,7 @@ struct Connection {
     protocol: u16,
     /// The release of the host's `mmd`, as its hello said.
     daemon_version: String,
-    child: Child,
+    child: ManagedChild,
     stdin: ChildStdin,
     /// Frames are read in loops that also wake for other things; the
     /// reader keeps a frame that arrives in pieces.
@@ -501,6 +592,8 @@ struct Connection {
     /// Answers the key's passphrase prompt until the daemon has answered:
     /// by then `ssh` has authenticated.
     askpass: Option<Askpass>,
+    /// Whether both sides agreed on persistent multiplexing for this session.
+    multiplex: bool,
 }
 
 /// Writes `MM_SSH_KEY` to a 0600 file that lives as long as the connection.
@@ -531,8 +624,14 @@ impl Connection {
         daemon_fingerprint: &str,
         patience: Duration,
         read: Option<&ClientFrame>,
+        offer_multiplex: bool,
     ) -> Result<(), Option<HandshakeRefusal>> {
         let nonce = uuid::Uuid::new_v4();
+        let capabilities = if offer_multiplex {
+            vec![crate::domain::remote::MULTIPLEX_CAPABILITY.to_owned()]
+        } else {
+            Vec::new()
+        };
         let hello = ClientFrame::Hello {
             version: PROTOCOL_VERSION,
             minimum: MINIMUM_PROTOCOL_VERSION,
@@ -540,6 +639,7 @@ impl Connection {
                 client_nonce: nonce,
                 expected_daemon_fingerprint: daemon_fingerprint.to_owned(),
                 client_version: env!("CARGO_PKG_VERSION").to_owned(),
+                capabilities,
             },
         };
         // Both frames in one write: they travel together.
@@ -562,7 +662,8 @@ impl Connection {
             .map_err(|_| None)?
             .map_err(|_| None)?
             .ok_or(None)?;
-        (self.protocol, self.daemon_version) = agreed(frame, nonce, daemon_fingerprint)?;
+        (self.protocol, self.daemon_version, self.multiplex) =
+            agreed_with_capabilities(frame, nonce, daemon_fingerprint)?;
         Ok(())
     }
 
@@ -628,13 +729,7 @@ fn request_frame(
     })
 }
 
-impl Drop for Connection {
-    fn drop(&mut self) {
-        if let Err(error) = self.child.start_kill() {
-            tracing::warn!(%error, "SSH relay shutdown failed");
-        }
-    }
-}
+// ManagedChild kills the child process on drop.
 
 /// The host's side of the connection ended before it answered: a host,
 /// relay, or daemon that went away, never a state or protocol error.

@@ -65,6 +65,8 @@ fn mesh(own: u8) -> Result<MeshState, Box<dyn std::error::Error>> {
                     format!("10.90.0.{node}/32").parse::<Ipv4Cidr>()?,
                     format!("10.64.{node}.0/24").parse::<Ipv4Cidr>()?,
                 ],
+                psk_id: None,
+                psk_rotated_at_unix_ms: None,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -75,6 +77,9 @@ fn mesh(own: u8) -> Result<MeshState, Box<dyn std::error::Error>> {
         port: 51820,
         mtu: 1420,
         peers,
+        psk_enabled: None,
+        psk_required: false,
+        psk_rotate_every_seconds: None,
     })
 }
 

@@ -450,7 +450,12 @@ fn mesh() -> Result<MeshState, Box<dyn std::error::Error>> {
             public_key: "key".to_owned(),
             endpoint: "203.0.113.12:51820".to_owned(),
             allowed_ips: vec!["10.90.0.2/32".parse()?, "10.64.1.0/24".parse()?],
+            psk_id: None,
+            psk_rotated_at_unix_ms: None,
         }],
+        psk_enabled: None,
+        psk_required: false,
+        psk_rotate_every_seconds: None,
     })
 }
 

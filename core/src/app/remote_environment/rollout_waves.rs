@@ -10,6 +10,9 @@ impl Walk<'_> {
     /// pulled per `after:` layer; returns where the rollout stopped, if it did.
     pub(super) async fn walk_stages(&mut self) -> Option<Fault> {
         let rollout = self.rollout;
+        if rollout.concurrent_stages {
+            return self.walk_dag().await;
+        }
         if !rollout.pull_layers.is_empty() {
             return self.layered().await;
         }

@@ -134,13 +134,14 @@ fn test_connection(
         subject: "target 'remote' (example.test:2222)".to_owned(),
         protocol: PROTOCOL_VERSION,
         daemon_version: "0.1.1".to_owned(),
-        child,
+        child: super::ManagedChild(child),
         stdin,
         stdout: FrameReader::new(stdout),
         sent: None,
         _known_hosts: known_hosts,
         _inline_key: None,
         askpass: None,
+        multiplex: false,
     })
 }
 
@@ -284,7 +285,7 @@ async fn handshake_rejects_an_echoed_client_hello() -> Result<(), Box<dyn std::e
     let mut connection = test_connection("cat", "-")?;
     assert!(
         connection
-            .handshake(&"a".repeat(64), Duration::from_secs(15), None)
+            .handshake(&"a".repeat(64), Duration::from_secs(15), None, false)
             .await
             .is_err()
     );
@@ -585,7 +586,7 @@ async fn handshake_maps_server_error_before_identity_acceptance()
     .await?;
     assert!(
         connection
-            .handshake(&"a".repeat(64), Duration::from_secs(15), None)
+            .handshake(&"a".repeat(64), Duration::from_secs(15), None, false)
             .await
             .is_err()
     );

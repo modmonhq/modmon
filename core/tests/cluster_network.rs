@@ -633,14 +633,21 @@ fn the_other_nodes_slices_are_routed_to_them() -> TestResult {
                 public_key: "a".repeat(43) + "=",
                 endpoint: "203.0.113.12:51820".to_owned(),
                 allowed_ips: vec![cidr("10.90.0.2/32")?],
+                psk_id: None,
+                psk_rotated_at_unix_ms: None,
             },
             MeshPeer {
                 name: "db-1".to_owned(),
                 public_key: "b".repeat(43) + "=",
                 endpoint: "203.0.113.13:51820".to_owned(),
                 allowed_ips: vec![cidr("10.90.0.3/32")?],
+                psk_id: None,
+                psk_rotated_at_unix_ms: None,
             },
         ],
+        psk_enabled: None,
+        psk_required: false,
+        psk_rotate_every_seconds: None,
     };
     let routed = with_routes(&state, Some(&node));
     assert_eq!(

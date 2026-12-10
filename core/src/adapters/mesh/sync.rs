@@ -3,6 +3,7 @@
 //! roamed endpoint stay as they are.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use super::kernel::KernelPeer;
 use crate::domain::mesh::{MESH_KEEPALIVE_SECONDS, MeshPeer};
@@ -29,6 +30,7 @@ pub(super) fn peer_commands(
     desired: &[MeshPeer],
     previous: Option<&[MeshPeer]>,
     resolved: &BTreeMap<String, String>,
+    psks: &BTreeMap<String, (PathBuf, String)>,
 ) -> Vec<PeerCommand> {
     let previous = previous.unwrap_or_default();
     let set = |key: &str| {
@@ -97,6 +99,15 @@ pub(super) fn peer_commands(
         if !same_allowed {
             arguments.extend(["allowed-ips".to_owned(), allowed.join(",")]);
             changed.push("allowed addresses");
+        }
+        if let Some((psk_path, desired_id)) = psks.get(&peer.name)
+            && held.and_then(|held| held.preshared_key_id.as_deref()) != Some(desired_id.as_str())
+        {
+            arguments.extend([
+                "preshared-key".to_owned(),
+                psk_path.to_string_lossy().into_owned(),
+            ]);
+            changed.push("pre-shared key");
         }
         if changed.is_empty() {
             continue;

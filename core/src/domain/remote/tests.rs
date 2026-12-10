@@ -143,6 +143,7 @@ fn protocol_method_and_frame_discriminants_are_stable() {
                 client_nonce: request_id,
                 expected_daemon_fingerprint: "a".repeat(64),
                 client_version: String::new(),
+                capabilities: Vec::new(),
             },
         },
         ClientFrame::Request {
@@ -178,6 +179,7 @@ fn protocol_method_and_frame_discriminants_are_stable() {
                 daemon_version: "1".to_owned(),
                 daemon_fingerprint: "a".repeat(64),
                 instance_id: Uuid::from_u128(7),
+                capabilities: Vec::new(),
             },
         },
         ServerFrame::Result {

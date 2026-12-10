@@ -532,6 +532,9 @@ mod tests {
             received_bytes: 0,
             sent_bytes: 0,
             on_interface: true,
+            preshared_key: false,
+            psk_id: None,
+            psk_rotated_at_unix_ms: None,
         };
         let report = MeshNodeReport {
             name: "app-1".to_owned(),

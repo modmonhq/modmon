@@ -2036,6 +2036,9 @@ _mm() {
             mm__subcmd__help__subcmd__target__subcmd__mesh,rotate)
                 cmd="mm__subcmd__help__subcmd__target__subcmd__mesh__subcmd__rotate"
                 ;;
+            mm__subcmd__help__subcmd__target__subcmd__mesh,rotate-psk)
+                cmd="mm__subcmd__help__subcmd__target__subcmd__mesh__subcmd__rotate__subcmd__psk"
+                ;;
             mm__subcmd__help__subcmd__target__subcmd__mesh,status)
                 cmd="mm__subcmd__help__subcmd__target__subcmd__mesh__subcmd__status"
                 ;;
@@ -2753,6 +2756,9 @@ _mm() {
             mm__subcmd__target__subcmd__help__subcmd__mesh,rotate)
                 cmd="mm__subcmd__target__subcmd__help__subcmd__mesh__subcmd__rotate"
                 ;;
+            mm__subcmd__target__subcmd__help__subcmd__mesh,rotate-psk)
+                cmd="mm__subcmd__target__subcmd__help__subcmd__mesh__subcmd__rotate__subcmd__psk"
+                ;;
             mm__subcmd__target__subcmd__help__subcmd__mesh,status)
                 cmd="mm__subcmd__target__subcmd__help__subcmd__mesh__subcmd__status"
                 ;;
@@ -2819,6 +2825,9 @@ _mm() {
             mm__subcmd__target__subcmd__mesh,rotate)
                 cmd="mm__subcmd__target__subcmd__mesh__subcmd__rotate"
                 ;;
+            mm__subcmd__target__subcmd__mesh,rotate-psk)
+                cmd="mm__subcmd__target__subcmd__mesh__subcmd__rotate__subcmd__psk"
+                ;;
             mm__subcmd__target__subcmd__mesh,status)
                 cmd="mm__subcmd__target__subcmd__mesh__subcmd__status"
                 ;;
@@ -2827,6 +2836,9 @@ _mm() {
                 ;;
             mm__subcmd__target__subcmd__mesh__subcmd__help,rotate)
                 cmd="mm__subcmd__target__subcmd__mesh__subcmd__help__subcmd__rotate"
+                ;;
+            mm__subcmd__target__subcmd__mesh__subcmd__help,rotate-psk)
+                cmd="mm__subcmd__target__subcmd__mesh__subcmd__help__subcmd__rotate__subcmd__psk"
                 ;;
             mm__subcmd__target__subcmd__mesh__subcmd__help,status)
                 cmd="mm__subcmd__target__subcmd__mesh__subcmd__help__subcmd__status"
@@ -16946,7 +16958,7 @@ _mm() {
             return 0
             ;;
         mm__subcmd__help__subcmd__target__subcmd__mesh)
-            opts="status rotate"
+            opts="status rotate rotate-psk"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -16960,6 +16972,20 @@ _mm() {
             return 0
             ;;
         mm__subcmd__help__subcmd__target__subcmd__mesh__subcmd__rotate)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 5 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mm__subcmd__help__subcmd__target__subcmd__mesh__subcmd__rotate__subcmd__psk)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 5 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -22610,7 +22636,7 @@ _mm() {
             return 0
             ;;
         mm__subcmd__target__subcmd__help__subcmd__mesh)
-            opts="status rotate"
+            opts="status rotate rotate-psk"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -22624,6 +22650,20 @@ _mm() {
             return 0
             ;;
         mm__subcmd__target__subcmd__help__subcmd__mesh__subcmd__rotate)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 5 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mm__subcmd__target__subcmd__help__subcmd__mesh__subcmd__rotate__subcmd__psk)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 5 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -23238,7 +23278,7 @@ _mm() {
             return 0
             ;;
         mm__subcmd__target__subcmd__mesh)
-            opts="-e -h -V --root --environment --runtime --target --mm-home --output --help --version status rotate help"
+            opts="-e -h -V --root --environment --runtime --target --mm-home --output --help --version status rotate rotate-psk help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -23280,7 +23320,7 @@ _mm() {
             return 0
             ;;
         mm__subcmd__target__subcmd__mesh__subcmd__help)
-            opts="status rotate help"
+            opts="status rotate rotate-psk help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -23321,6 +23361,20 @@ _mm() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        mm__subcmd__target__subcmd__mesh__subcmd__help__subcmd__rotate__subcmd__psk)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 5 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         mm__subcmd__target__subcmd__mesh__subcmd__help__subcmd__status)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 5 ]] ; then
@@ -23343,6 +23397,52 @@ _mm() {
             fi
             case "${prev}" in
                 --plan)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --root)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --environment)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                -e)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --runtime)
+                    COMPREPLY=($(compgen -W "podman-compose docker-compose" -- "${cur}"))
+                    return 0
+                    ;;
+                --target)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --mm-home)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --output)
+                    COMPREPLY=($(compgen -W "human json" -- "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mm__subcmd__target__subcmd__mesh__subcmd__rotate__subcmd__psk)
+            opts="-e -h -V --node --all --root --environment --runtime --target --mm-home --output --help --version"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --node)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;

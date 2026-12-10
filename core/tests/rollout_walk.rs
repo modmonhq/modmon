@@ -624,6 +624,7 @@ impl Cluster {
                     pull_layers,
                     waves,
                     older_nodes: Vec::new(),
+                    ..ClusterRollout::default()
                 }),
                 storage,
                 ingress: None,
@@ -2343,5 +2344,128 @@ async fn a_slow_layer_pull_renews_the_lock_on_every_node() -> TestResult {
             "node '{node}' must receive periodic lock renewals during a slow layer pull (saw {holds})"
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_dag_stages_run_in_parallel_while_respecting_after() -> TestResult {
+    use mm::domain::rollout::{CONCURRENT_STACKS_STEP, NodeSteps, knows_concurrent_stacks};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let v120: Vec<String> = [
+        "pull",
+        "stacks",
+        "batched_waves",
+        "pull_stacks",
+        CONCURRENT_STACKS_STEP,
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let v018: Vec<String> = ["pull", "stacks", "batched_waves", "pull_stacks"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert!(knows_concurrent_stacks(&v120));
+    assert!(!knows_concurrent_stacks(&v018));
+
+    let node_steps = |name: &str, version: &str, steps: &[String]| NodeSteps {
+        node: name.to_owned(),
+        daemon_version: version.to_owned(),
+        steps: steps.to_vec(),
+    };
+    let mut after = BTreeMap::new();
+    after.insert("web".to_owned(), BTreeSet::from(["db".to_owned()]));
+    let base = ClusterRollout {
+        stages: vec![
+            stage("db", &[&["db-1"]]),
+            stage("cache", &[&["app-1"], &["app-2"]]),
+            stage("web", &[&["app-1"], &["app-2"]]),
+        ],
+        ..ClusterRollout::default()
+    };
+
+    let mixed = base.clone().for_daemons(
+        &[
+            node_steps("app-1", "1.2.0", &v120),
+            node_steps("app-2", "0.1.8", &v018),
+            node_steps("db-1", "1.2.0", &v120),
+        ],
+        &after,
+    );
+    assert!(!mixed.concurrent_stages);
+    assert!(mixed.after.is_empty());
+
+    let upgraded = base.for_daemons(
+        &[
+            node_steps("app-1", "1.2.0", &v120),
+            node_steps("app-2", "1.2.0", &v120),
+            node_steps("db-1", "1.2.0", &v120),
+        ],
+        &after,
+    );
+    assert!(upgraded.concurrent_stages);
+    assert_eq!(upgraded.after, after);
+
+    // Live DAG walk: db (stage 0) and cache (stage 1) have no dependencies,
+    // while web (stage 2) waits for db (stage 0).
+    let cluster = cluster()?;
+    let seal = ClusterPlanSeal::new(
+        RemotePlanKind::Deployment,
+        &scope(None),
+        COMMIT,
+        NODES
+            .iter()
+            .enumerate()
+            .map(|(index, node)| ClusterPlanSection {
+                node: (*node).to_owned(),
+                plan_hash: (index + 1).to_string().repeat(64),
+            })
+            .collect(),
+        Vec::new(),
+        mm::domain::remote::SealCarried {
+            networks: None,
+            rollout: Some(ClusterRollout {
+                convergence_timeout_seconds: 60,
+                stages: vec![
+                    stage("db", &[&["db-1"]]),
+                    stage("cache", &[&["app-1"], &["app-2"]]),
+                    stage("web", &[&["app-1"], &["app-2"]]),
+                ],
+                pull_layers: vec![vec![0, 1], vec![2]],
+                concurrent_stages: true,
+                after: after.clone(),
+                ..ClusterRollout::default()
+            }),
+            storage: None,
+            ingress: None,
+        },
+    )?;
+    for node in &cluster.nodes {
+        *locked(&node.seal) = Some(seal.clone());
+    }
+    let report = cluster
+        .environment
+        .apply_deployment(&seal.cluster_plan_hash, &|_| {})
+        .await?;
+    assert!(report.succeeded(), "{report:?}");
+
+    let steps = cluster.steps();
+    let db_applied = steps
+        .iter()
+        .position(|step| step == "db-1:apply:db")
+        .ok_or("db was never applied")?;
+    let web_first = steps
+        .iter()
+        .position(|step| step == "app-1:apply:web")
+        .ok_or("web was never applied on app-1")?;
+    let web_second = steps
+        .iter()
+        .position(|step| step == "app-2:apply:web")
+        .ok_or("web was never applied on app-2")?;
+    assert!(
+        db_applied < web_first && web_first < web_second,
+        "web must wait for db and roll out batch by batch: {steps:?}"
+    );
     Ok(())
 }

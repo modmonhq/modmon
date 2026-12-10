@@ -595,17 +595,19 @@ Problems:
 ```
 
 Every node answers for itself: its interface, and per peer the endpoint it
-sends to, the time since the last handshake, and the bytes received and sent.
-Below the nodes the command lists what is wrong and what to do: two nodes
-without a handshake and the port to open between them, a node that has no
-entry for another (`MM_MESH_PEER_MISSING`) or holds another key than that node
-uses (`MM_MESH_KEY_MISMATCH`), and an interface that is down
-(`MM_MESH_DOWN`). The command exits with status 3 when a node does not answer
-or the mesh has a problem. `--output json` prints the same report as
-`{"target": ..., "nodes": [...], "problems": [...]}`. Anyone with `view`
-access can run it. `mm doctor` includes the same problems, the terminal UI
-shows each node's connected peers in the Environments view, and the MCP server
-returns the report from `mm_read` with kind `mesh`.
+sends to, the time since the last handshake, the bytes received and sent, and
+whether a pre-shared key is active (`PSK`). Below the nodes the command lists
+what is wrong and what to do: two nodes without a handshake and the port to
+open between them, a node that has no entry for another
+(`MM_MESH_PEER_MISSING`) or holds another key than that node uses
+(`MM_MESH_KEY_MISMATCH`), a pair whose pre-shared keys disagree
+(`MM_MESH_PSK_MISMATCH`) or are missing when required (`MM_MESH_PSK_REQUIRED`),
+and an interface that is down (`MM_MESH_DOWN`). The command exits with status 3
+when a node does not answer or the mesh has a problem. `--output json` prints
+the same report as `{"target": ..., "nodes": [...], "problems": [...]}`. Anyone
+with `view` access can run it. `mm doctor` includes the same problems, the
+terminal UI shows each node's connected peers in the Environments view, and the
+MCP server returns the report from `mm_read` with kind `mesh`.
 
 #### Choose the MTU
 
@@ -668,6 +670,37 @@ each other; `app-2`'s links drop for a few seconds while its peers switch.
 Every node has to answer, because a node that misses the new key loses its
 link to `app-2`. If a rotation is interrupted, run it again: it finishes with
 the key the node already made.
+
+#### Pre-shared keys
+
+Every WireGuard node pair automatically shares a unique 256-bit pre-shared key
+(PSK) layered over WireGuard's Noise handshake for post-quantum defense in
+depth. No manual bootstrap is needed:
+
+- When `mmd` starts on a cluster node (1.2.0 and later), it automatically
+  detects any connected peer missing a PSK and negotiates one directly over
+  the encrypted `mm0` interface on TCP port `7954` using NIST FIPS 203
+  ML-KEM-768 key encapsulation ratcheted with BLAKE3.
+- `mmd` rotates each pair's PSK automatically on a background schedule
+  (`7d` by default, configurable via `cluster.mesh.preshared-keys.rotate-every`
+  from `1h` to `365d`). Only peers with a live WireGuard handshake are rotated,
+  so an offline node is skipped safely without partitioning the mesh.
+- Each rotation uses a crash-safe 3-phase commit (`Propose` → `Staged` →
+  `Commit` → `Committed`) with `.next` recovery files stored `0600` under
+  `/var/lib/mm/mesh/psk/`. Keys are passed to `wg set` by file path only and
+  never appear on command lines, logs, plans, or JSON output.
+- During mixed-version upgrades where some nodes still run an earlier `mmd`,
+  those peers are skipped gracefully until upgraded. Once every node is on
+  1.2.0 or later, set `cluster.mesh.preshared-keys.required: true` to have
+  `mm target mesh status` and `mm doctor` flag any unkeyed pair as
+  `MM_MESH_PSK_REQUIRED`.
+
+To rotate PSKs on demand without waiting for the next scheduled cycle:
+
+```sh
+mm -e production target mesh rotate-psk --all
+mm -e production target mesh rotate-psk --node app-2
+```
 
 #### Hosts set up by an earlier version
 
@@ -1507,18 +1540,16 @@ line such as `node 'db-1' runs mmd 0.1.2: images are pulled stack by stack and
 stacks roll out one at a time until mm target setup plan --upgrade brings it
 up to date`.
 
-Stacks that `after:` does not order roll out side by side: the stacks of one
-layer of `after:` go together, each node rolling out up to four of its stacks
-at once, and the next layer starts once every node resolves what they started.
-Single-batch stacks in the same layer share a wave, and multi-batch stacks in
-the same layer that roll through the same node batches share a wave batch by
-batch (when every node's `mmd` lists `batched_waves`). A stack with
-`before-deploy` jobs, a service with `update.failure: pause`, or a batch
-schedule no other stack in its layer matches rolls out alone, in its turn. The
-plan lists the stacks that go together, as in `side by side, each node up to 4
-at once: api, cache, web`. With a node on an older release every stack rolls
-out alone until `mm target setup plan --upgrade` brings it up to date, and the
-plan names that node.
+Stacks that `after:` does not order roll out side by side: when every node's
+`mmd` lists `concurrent_stacks` (`1.2.0` and later), the client runs a dynamic
+DAG scheduler that launches each stack as soon as its `after:` dependencies
+converge, running independent stacks concurrently across nodes (up to four
+stacks per node at once) over persistent multiplexed SSH/RPC sessions. Earlier
+`mmd` releases (`0.1.7`–`0.1.9`) use shared static waves (`batched_waves`),
+and `0.1.2`–`0.1.6` roll stacks out one at a time until
+`mm target setup plan --upgrade` brings them up to date, and the plan names
+any older node. Multi-batch stages are annotated in the plan with how many
+nodes they replace at a time.
 
 A stack that did not change is left alone: when every container of it on a
 node already runs what the deployment would start (the same Compose

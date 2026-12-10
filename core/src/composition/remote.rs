@@ -551,6 +551,19 @@ impl crate::app::ports::RemoteUseCases for DaemonUseCaseAdapter {
             .await
     }
 
+    async fn begin_rollout_plan(
+        &self,
+        context: &crate::app::ports::RemoteRequestContext,
+        plan: &crate::domain::deployment::DeploymentPlan,
+        receipt: Option<&crate::domain::build::BuildReceipt>,
+    ) -> Result<(), MmError> {
+        let selection = self.selection(context)?;
+        self.deployment(&selection, receipt)
+            .await?
+            .begin_rollout_with_plan(&selection, plan)
+            .await
+    }
+
     async fn pull_planned(
         &self,
         context: &crate::app::ports::RemoteRequestContext,

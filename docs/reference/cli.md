@@ -4801,9 +4801,10 @@ The WireGuard mesh between the nodes of the selected environment's target: look 
 Usage: mesh <COMMAND>
 
 Commands:
-  status  Show every node's mesh interface and, per peer, its endpoint, last handshake, and traffic. Lists what is wrong with what to do about it, such as the UDP port to open between two hosts. Exits 3 when a node does not answer or the mesh has a problem
-  rotate  Replace one node's WireGuard key pair. Without --plan this prints the plan: the node makes a new key and every other node replaces its one entry for it. Nothing else changes. The private key never leaves the node
-  help    Print this message or the help of the given subcommand(s)
+  status      Show every node's mesh interface and, per peer, its endpoint, last handshake, and traffic. Lists what is wrong with what to do about it, such as the UDP port to open between two hosts. Exits 3 when a node does not answer or the mesh has a problem
+  rotate      Replace one node's WireGuard key pair. Without --plan this prints the plan: the node makes a new key and every other node replaces its one entry for it. Nothing else changes. The private key never leaves the node
+  rotate-psk  Immediately rotate per-pair WireGuard pre-shared keys over the mesh using post-quantum ML-KEM-768 key exchange. `mmd` already onboards and rotates pair PSKs automatically in the background; use this to rotate on demand right now
+  help        Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -4839,6 +4840,24 @@ Options:
 
       --yes
           Skip the confirmation prompt
+
+  -h, --help
+          Print help
+```
+
+#### `mm target mesh rotate-psk`
+
+```text
+Immediately rotate per-pair WireGuard pre-shared keys over the mesh using post-quantum ML-KEM-768 key exchange. `mmd` already onboards and rotates pair PSKs automatically in the background; use this to rotate on demand right now
+
+Usage: rotate-psk [OPTIONS]
+
+Options:
+      --node <NODE>
+          Rotate every pair involving this node
+
+      --all
+          Rotate every unordered pair of nodes in the cluster
 
   -h, --help
           Print help

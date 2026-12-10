@@ -149,6 +149,32 @@ pub fn healer(
     )
 }
 
+/// Autonomous post-quantum WireGuard PSK onboarding and cron rotator on a
+/// cluster node; `None` on a standalone host with no node name.
+#[must_use]
+pub fn psk_keeper(config: &DaemonConfig) -> Option<Arc<crate::adapters::mesh::PskKeeper>> {
+    let own_node = config.node_env().ok().flatten()?.name;
+    Some(crate::adapters::mesh::PskKeeper::new(
+        &config.state_root,
+        own_node,
+        Arc::new(TokioProcessRunner),
+    ))
+}
+
+/// Immediately rotates this node's pair pre-shared keys with `peer` (or all
+/// peers when `None`) over the WireGuard mesh using ML-KEM-768.
+pub async fn rotate_mesh_psk(
+    config: &DaemonConfig,
+    peer: Option<&str>,
+) -> Result<Vec<crate::adapters::mesh::PskRotatedPair>, crate::domain::error::MmError> {
+    let keeper = psk_keeper(config).ok_or_else(|| crate::domain::error::MmError::Target {
+        message:
+            "this host has no node name in /etc/mm/node.env; pre-shared keys apply to cluster nodes"
+                .to_owned(),
+    })?;
+    keeper.rotate_now(peer).await
+}
+
 /// The node's autoscaler (`domain::autoscale`): it reads the API of the
 /// engine setup installed (Docker's socket, or rootful Podman's), the
 /// node's metrics and what the other nodes say, and has containers start

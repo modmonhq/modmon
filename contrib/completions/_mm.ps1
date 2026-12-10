@@ -5310,6 +5310,7 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             [CompletionResult]::new('--version', '--version', [CompletionResultType]::ParameterName, 'Print version')
             [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show every node''s mesh interface and, per peer, its endpoint, last handshake, and traffic. Lists what is wrong with what to do about it, such as the UDP port to open between two hosts. Exits 3 when a node does not answer or the mesh has a problem')
             [CompletionResult]::new('rotate', 'rotate', [CompletionResultType]::ParameterValue, 'Replace one node''s WireGuard key pair. Without --plan this prints the plan: the node makes a new key and every other node replaces its one entry for it. Nothing else changes. The private key never leaves the node')
+            [CompletionResult]::new('rotate-psk', 'rotate-psk', [CompletionResultType]::ParameterValue, 'Immediately rotate per-pair WireGuard pre-shared keys over the mesh using post-quantum ML-KEM-768 key exchange. `mmd` already onboards and rotates pair PSKs automatically in the background; use this to rotate on demand right now')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
             break
         }
@@ -5343,9 +5344,26 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             [CompletionResult]::new('--version', '--version', [CompletionResultType]::ParameterName, 'Print version')
             break
         }
+        'mm;target;mesh;rotate-psk' {
+            [CompletionResult]::new('--node', '--node', [CompletionResultType]::ParameterName, 'Rotate every pair involving this node')
+            [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'Project root or a path inside the project')
+            [CompletionResult]::new('-e', '-e', [CompletionResultType]::ParameterName, 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)')
+            [CompletionResult]::new('--environment', '--environment', [CompletionResultType]::ParameterName, 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)')
+            [CompletionResult]::new('--runtime', '--runtime', [CompletionResultType]::ParameterName, 'Ephemeral runtime adapter for this invocation only')
+            [CompletionResult]::new('--target', '--target', [CompletionResultType]::ParameterName, 'Ephemeral target name for this invocation only')
+            [CompletionResult]::new('--mm-home', '--mm-home', [CompletionResultType]::ParameterName, 'Directory containing mm''s local state and target catalog')
+            [CompletionResult]::new('--output', '--output', [CompletionResultType]::ParameterName, 'Human text or machine-readable JSON. JSON errors stay JSON')
+            [CompletionResult]::new('--all', '--all', [CompletionResultType]::ParameterName, 'Rotate every unordered pair of nodes in the cluster')
+            [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
+            [CompletionResult]::new('-V', '-V ', [CompletionResultType]::ParameterName, 'Print version')
+            [CompletionResult]::new('--version', '--version', [CompletionResultType]::ParameterName, 'Print version')
+            break
+        }
         'mm;target;mesh;help' {
             [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show every node''s mesh interface and, per peer, its endpoint, last handshake, and traffic. Lists what is wrong with what to do about it, such as the UDP port to open between two hosts. Exits 3 when a node does not answer or the mesh has a problem')
             [CompletionResult]::new('rotate', 'rotate', [CompletionResultType]::ParameterValue, 'Replace one node''s WireGuard key pair. Without --plan this prints the plan: the node makes a new key and every other node replaces its one entry for it. Nothing else changes. The private key never leaves the node')
+            [CompletionResult]::new('rotate-psk', 'rotate-psk', [CompletionResultType]::ParameterValue, 'Immediately rotate per-pair WireGuard pre-shared keys over the mesh using post-quantum ML-KEM-768 key exchange. `mmd` already onboards and rotates pair PSKs automatically in the background; use this to rotate on demand right now')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
             break
         }
@@ -5353,6 +5371,9 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             break
         }
         'mm;target;mesh;help;rotate' {
+            break
+        }
+        'mm;target;mesh;help;rotate-psk' {
             break
         }
         'mm;target;mesh;help;help' {
@@ -5933,12 +5954,16 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
         'mm;target;help;mesh' {
             [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show every node''s mesh interface and, per peer, its endpoint, last handshake, and traffic. Lists what is wrong with what to do about it, such as the UDP port to open between two hosts. Exits 3 when a node does not answer or the mesh has a problem')
             [CompletionResult]::new('rotate', 'rotate', [CompletionResultType]::ParameterValue, 'Replace one node''s WireGuard key pair. Without --plan this prints the plan: the node makes a new key and every other node replaces its one entry for it. Nothing else changes. The private key never leaves the node')
+            [CompletionResult]::new('rotate-psk', 'rotate-psk', [CompletionResultType]::ParameterValue, 'Immediately rotate per-pair WireGuard pre-shared keys over the mesh using post-quantum ML-KEM-768 key exchange. `mmd` already onboards and rotates pair PSKs automatically in the background; use this to rotate on demand right now')
             break
         }
         'mm;target;help;mesh;status' {
             break
         }
         'mm;target;help;mesh;rotate' {
+            break
+        }
+        'mm;target;help;mesh;rotate-psk' {
             break
         }
         'mm;target;help;storage' {
@@ -7199,12 +7224,16 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
         'mm;help;target;mesh' {
             [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show every node''s mesh interface and, per peer, its endpoint, last handshake, and traffic. Lists what is wrong with what to do about it, such as the UDP port to open between two hosts. Exits 3 when a node does not answer or the mesh has a problem')
             [CompletionResult]::new('rotate', 'rotate', [CompletionResultType]::ParameterValue, 'Replace one node''s WireGuard key pair. Without --plan this prints the plan: the node makes a new key and every other node replaces its one entry for it. Nothing else changes. The private key never leaves the node')
+            [CompletionResult]::new('rotate-psk', 'rotate-psk', [CompletionResultType]::ParameterValue, 'Immediately rotate per-pair WireGuard pre-shared keys over the mesh using post-quantum ML-KEM-768 key exchange. `mmd` already onboards and rotates pair PSKs automatically in the background; use this to rotate on demand right now')
             break
         }
         'mm;help;target;mesh;status' {
             break
         }
         'mm;help;target;mesh;rotate' {
+            break
+        }
+        'mm;help;target;mesh;rotate-psk' {
             break
         }
         'mm;help;target;storage' {
