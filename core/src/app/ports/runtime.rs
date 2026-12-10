@@ -34,6 +34,19 @@ pub trait RuntimeDriver: Send + Sync {
         self.probe().await
     }
 
+    /// Whether the engine and its compose provider support
+    /// `healthcheck.start_interval` in generated overlays.
+    async fn supports_start_probes(&self) -> bool {
+        if self.kind() != RuntimeKind::DockerCompose {
+            return false;
+        }
+        self.status_probe()
+            .await
+            .engine_version
+            .as_deref()
+            .is_some_and(crate::domain::compose_healthcheck::docker_probes_at_start)
+    }
+
     /// The project's containers as they are now, found by the project's
     /// name without rendering its Compose files, with every service of
     /// `expected_services` listed whether it has a container or not.

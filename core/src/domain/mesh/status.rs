@@ -290,7 +290,7 @@ fn push_psk_diagnostics(
                 ),
             )
             .with_help(
-                "upgrade every node to mmd 1.2.0 or later (`mm target setup plan --upgrade`) or run `mm target mesh rotate-psk --all`",
+                "upgrade every node to mmd 0.2.0 or later (`mm target setup plan --upgrade`) or run `mm target mesh rotate-psk --all`",
             ),
         );
     }

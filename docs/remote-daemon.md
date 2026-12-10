@@ -677,7 +677,7 @@ Every WireGuard node pair automatically shares a unique 256-bit pre-shared key
 (PSK) layered over WireGuard's Noise handshake for post-quantum defense in
 depth. No manual bootstrap is needed:
 
-- When `mmd` starts on a cluster node (1.2.0 and later), it automatically
+- When `mmd` starts on a cluster node (0.2.0 and later), it automatically
   detects any connected peer missing a PSK and negotiates one directly over
   the encrypted `mm0` interface on TCP port `7954` using NIST FIPS 203
   ML-KEM-768 key encapsulation ratcheted with BLAKE3.
@@ -691,7 +691,7 @@ depth. No manual bootstrap is needed:
   never appear on command lines, logs, plans, or JSON output.
 - During mixed-version upgrades where some nodes still run an earlier `mmd`,
   those peers are skipped gracefully until upgraded. Once every node is on
-  1.2.0 or later, set `cluster.mesh.preshared-keys.required: true` to have
+  0.2.0 or later, set `cluster.mesh.preshared-keys.required: true` to have
   `mm target mesh status` and `mm doctor` flag any unkeyed pair as
   `MM_MESH_PSK_REQUIRED`.
 
@@ -1541,7 +1541,7 @@ stacks roll out one at a time until mm target setup plan --upgrade brings it
 up to date`.
 
 Stacks that `after:` does not order roll out side by side: when every node's
-`mmd` lists `concurrent_stacks` (`1.2.0` and later), the client runs a dynamic
+`mmd` lists `concurrent_stacks` (`0.2.0` and later), the client runs a dynamic
 DAG scheduler that launches each stack as soon as its `after:` dependencies
 converge, running independent stacks concurrently across nodes (up to four
 stacks per node at once) over persistent multiplexed SSH/RPC sessions. Earlier

@@ -115,18 +115,10 @@ impl DeploymentManager {
     }
 
     /// Whether the engine probes health checks at `start_interval`: Docker
-    /// Engine 25 and later, or Podman 5.4 and later over its compatible API.
+    /// Engine 25 and later, or Podman 5.4 and later when its compose provider
+    /// and Docker-compatible API support it.
     async fn engine_probes_at_start(&self) -> bool {
-        let kind = self.runtime.kind();
-        let version = self.runtime.status_probe().await.engine_version;
-        match kind {
-            crate::domain::runtime::RuntimeKind::DockerCompose => version
-                .as_deref()
-                .is_some_and(crate::domain::compose_healthcheck::docker_probes_at_start),
-            crate::domain::runtime::RuntimeKind::PodmanCompose => version
-                .as_deref()
-                .is_some_and(crate::domain::compose_healthcheck::podman_probes_at_start),
-        }
+        self.runtime.supports_start_probes().await
     }
 
     async fn prepare_deployment(

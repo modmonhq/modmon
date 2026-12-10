@@ -58,6 +58,22 @@ impl PodmanComposeRuntime {
         }
     }
 
+    /// Whether Podman and its Docker-compatible API both support
+    /// `start_interval`; `None` without a configured API socket.
+    async fn supports_start_probes_through_api(&self) -> Option<bool> {
+        let engine = self.engine.as_ref()?;
+        let Ok(version) = engine.json("/version").await else {
+            return Some(false);
+        };
+        let engine_ok = version["Version"]
+            .as_str()
+            .is_some_and(crate::domain::compose_healthcheck::podman_probes_at_start);
+        let api_ok = version["ApiVersion"]
+            .as_str()
+            .is_some_and(crate::domain::compose_healthcheck::api_probes_at_start);
+        Some(engine_ok && api_ok)
+    }
+
     /// The project's containers from the engine's API, found by the
     /// project's label; `None` without a socket.
     async fn observe_through_api(

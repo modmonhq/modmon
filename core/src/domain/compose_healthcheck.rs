@@ -7,8 +7,9 @@ const EXTENDS_DEPTH: usize = 16;
 #[path = "compose_healthcheck/start_probes.rs"]
 mod start_probes;
 pub use start_probes::{
-    START_INTERVAL, START_INTERVAL_DOCKER_MAJOR, START_INTERVAL_PODMAN_VERSION,
-    docker_probes_at_start, podman_probes_at_start, start_probes,
+    START_INTERVAL, START_INTERVAL_API_VERSION, START_INTERVAL_DOCKER_MAJOR,
+    START_INTERVAL_PODMAN_VERSION, api_probes_at_start, docker_probes_at_start,
+    podman_probes_at_start, start_probes,
 };
 
 /// A service whose exec-form (`CMD`) health check has an argument that

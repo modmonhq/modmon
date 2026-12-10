@@ -6,14 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [1.2.0] - 2026-12-10
+## [0.2.0] - 2026-12-10
 
-Remote protocol: 1. Every change in this release is additive: `mm` 1.2.0 works
-with hosts on 0.1.2 through 0.1.9, and hosts on 1.2.0 keep serving `mm` 0.1.2
+Remote protocol: 1. Every change in this release is additive: `mm` 0.2.0 works
+with hosts on 0.1.2 through 0.1.9, and hosts on 0.2.0 keep serving `mm` 0.1.2
 through 0.1.9. Persistent multiplexed RPC sessions, stored-plan fast `Begin`,
 concurrent DAG rollout scheduling (`concurrent_stacks`), and autonomous
 WireGuard pre-shared key onboarding and rotation activate automatically once
-hosts are upgraded to `mmd` 1.2.0.
+hosts are upgraded to `mmd` 0.2.0.
 
 ### Added
 
@@ -44,7 +44,7 @@ hosts are upgraded to `mmd` 1.2.0.
   `MM_SSH_KEY` and CI runs via process-scoped `ControlMaster` sockets) and
   multiplexes concurrent requests over it, falling back automatically on older
   daemons.
-- Dynamic DAG cluster rollout scheduler: when every node runs `mmd` 1.2.0 or
+- Dynamic DAG cluster rollout scheduler: when every node runs `mmd` 0.2.0 or
   later (`concurrent_stacks`), independent stacks roll out concurrently across
   servers as soon as their `after:` dependencies converge, with parallel
   `stage_ahead`, parallel `finish`, coalesced cluster-wide discovery checks,
@@ -55,9 +55,11 @@ hosts are upgraded to `mmd` 1.2.0.
   config documents in-process by file metadata, and duplicate node metadata
   RPCs are eliminated.
 - Faster startup health checks and drain wakeups: Podman 5.4+ deployments
-  enable `start_interval: 1s` startup health probes matching Docker, and
-  `mmd`'s container drain keeper wakes at the exact earliest drain deadline
-  instead of polling on a fixed 500ms interval.
+  enable `start_interval: 1s` startup health probes when their compose provider
+  and Docker-compatible API support it (API `1.44` or later, or non-`docker-compose`
+  providers), matching Docker Engine 25+, and `mmd`'s container drain keeper
+  wakes at the exact earliest drain deadline instead of polling on a fixed
+  500ms interval.
 - `mm deploy plan` annotates multi-batch rollout stages (`replaces nodes N at
   a time`) so serial replacement stages are visible before apply.
 

@@ -15,7 +15,7 @@ pub const BATCHED_WAVES_STEP: &str = "batched_waves";
 pub const PULL_STACKS_STEP: &str = "pull_stacks";
 
 /// The capability a node lists when its gate allows independent stack steps
-/// of the same running rollout to execute concurrently (`1.2.0` and later).
+/// of the same running rollout to execute concurrently (`0.2.0` and later).
 pub const CONCURRENT_STACKS_STEP: &str = "concurrent_stacks";
 
 /// Every rollout capability this `mmd` release lists in
@@ -51,7 +51,7 @@ pub fn knows_pull_stacks(steps: &[String]) -> bool {
 }
 
 /// Whether a node that lists `steps` also accepts concurrent independent
-/// stack steps within the same running rollout (`1.2.0` and later).
+/// stack steps within the same running rollout (`0.2.0` and later).
 #[must_use]
 pub fn knows_concurrent_stacks(steps: &[String]) -> bool {
     knows_pull_stacks(steps) && steps.iter().any(|step| step == CONCURRENT_STACKS_STEP)

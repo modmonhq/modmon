@@ -465,3 +465,31 @@
         );
         Ok(())
     }
+
+    #[tokio::test]
+    async fn skips_start_probes_when_podman_uses_docker_compose() {
+        let runner = recording_runner([
+            command_output("podman version 5.7.0\n"),
+            command_output(
+                r#"{"host":{"security":{"rootless":true},"remoteSocket":{"path":"/run/user/1000/podman.sock"}},"version":{"Version":"5.7.0"}}"#,
+            ),
+            command_output("Docker Compose version v2.40.3\n"),
+        ]);
+        let runtime =
+            PodmanComposeRuntime::with_environment(runner, "podman-test", empty_environment);
+        assert!(!runtime.supports_start_probes().await);
+    }
+
+    #[tokio::test]
+    async fn allows_start_probes_when_podman_uses_podman_compose() {
+        let runner = recording_runner([
+            command_output("podman version 5.7.0\n"),
+            command_output(
+                r#"{"host":{"security":{"rootless":true},"remoteSocket":{"path":"/run/user/1000/podman.sock"}},"version":{"Version":"5.7.0"}}"#,
+            ),
+            command_output("podman-compose version 1.3.0\n"),
+        ]);
+        let runtime =
+            PodmanComposeRuntime::with_environment(runner, "podman-test", empty_environment);
+        assert!(runtime.supports_start_probes().await);
+    }

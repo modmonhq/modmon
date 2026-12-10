@@ -19,6 +19,10 @@ pub const START_INTERVAL_DOCKER_MAJOR: u64 = 25;
 /// honours `start_interval`.
 pub const START_INTERVAL_PODMAN_VERSION: (u64, u64) = (5, 4);
 
+/// The first Docker Engine API version (`major.minor`) that supports
+/// `start_interval` (introduced in Docker Engine 25.0).
+pub const START_INTERVAL_API_VERSION: (u64, u64) = (1, 44);
+
 /// How often a starting container is probed.
 pub const START_INTERVAL: &str = "1s";
 
@@ -38,6 +42,13 @@ pub fn docker_probes_at_start(version: &str) -> bool {
 #[must_use]
 pub fn podman_probes_at_start(version: &str) -> bool {
     parse_major_minor(version).is_some_and(|ver| ver >= START_INTERVAL_PODMAN_VERSION)
+}
+
+/// Whether a Docker-compatible API of `api_version` (such as `"1.44"`)
+/// accepts `start_interval`.
+#[must_use]
+pub fn api_probes_at_start(api_version: &str) -> bool {
+    parse_major_minor(api_version).is_some_and(|ver| ver >= START_INTERVAL_API_VERSION)
 }
 
 fn parse_major_minor(version: &str) -> Option<(u64, u64)> {
@@ -162,5 +173,11 @@ mod tests {
         assert!(podman_probes_at_start("6.0.0"));
         assert!(!podman_probes_at_start("podman version 5.3.9"));
         assert!(!podman_probes_at_start("4.9.5"));
+
+        assert!(api_probes_at_start("1.44"));
+        assert!(api_probes_at_start("1.47"));
+        assert!(!api_probes_at_start("1.41"));
+        assert!(!api_probes_at_start("1.43"));
+        assert!(!api_probes_at_start(""));
     }
 }

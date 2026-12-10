@@ -273,6 +273,24 @@ impl RuntimeDriver for PodmanComposeRuntime {
         self.status_through_api().await
     }
 
+    async fn supports_start_probes(&self) -> bool {
+        if let Some(supported) = self.supports_start_probes_through_api().await {
+            return supported;
+        }
+        let probe = self.probe().await;
+        if probe
+            .compose_provider
+            .as_ref()
+            .is_none_or(|provider| provider.name == "docker-compose")
+        {
+            return false;
+        }
+        probe
+            .engine_version
+            .as_deref()
+            .is_some_and(crate::domain::compose_healthcheck::podman_probes_at_start)
+    }
+
     async fn observe_unrendered(
         &self,
         target: &RuntimeTarget,
