@@ -5828,6 +5828,8 @@ struct FakeRuntime {
     /// The services whose containers run under another AppArmor profile
     /// than new ones get; a recreate brings them to it.
     apparmor_drift: Mutex<Vec<mm::domain::remote::ProfileDrift>>,
+    /// The registry credentials passed to each `pull_images` call, by stack.
+    pulled_credentials: Mutex<Vec<(String, Vec<mm::domain::runtime::RegistryCredential>)>>,
 }
 
 /// One call that runs a number of containers of services.
@@ -6271,6 +6273,15 @@ impl LocalDeploymentRuntime for FakeRuntime {
         _services: Option<&[String]>,
         _limit: std::time::Duration,
     ) -> Result<(), MmError> {
+        self.pulled_credentials
+            .lock()
+            .map_err(|_| MmError::State {
+                message: "fake runtime pulled credentials lock was poisoned".to_owned(),
+            })?
+            .push((
+                target.stack_name.clone(),
+                target.registry_credentials.clone(),
+            ));
         self.record(format!("pull:{}", target.stack_name))
     }
 

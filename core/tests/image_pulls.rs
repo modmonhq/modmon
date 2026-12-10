@@ -60,6 +60,10 @@ enum Pull {
 struct Engine {
     present: BTreeSet<&'static str>,
     pull: Pull,
+    /// When set, `compose config` includes a `role: job` service (`ops`,
+    /// `profiles: [mm-job-only]`) only when `--profile mm-job-only` is passed
+    /// before `config`, matching Docker Compose / Podman Compose.
+    include_job_only_profile: bool,
     records: Mutex<Vec<RedactedCommandRecord>>,
     limits: Mutex<Vec<Duration>>,
 }
@@ -69,6 +73,17 @@ impl Engine {
         Arc::new(Self {
             present: present.iter().copied().collect(),
             pull,
+            include_job_only_profile: false,
+            records: Mutex::new(Vec::new()),
+            limits: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn with_job_only_service(present: &[&'static str], pull: Pull) -> Arc<Self> {
+        Arc::new(Self {
+            present: present.iter().copied().collect(),
+            pull,
+            include_job_only_profile: true,
             records: Mutex::new(Vec::new()),
             limits: Mutex::new(Vec::new()),
         })
@@ -125,7 +140,22 @@ impl ProcessRunner for Engine {
         let arguments = record.arguments;
         match arguments.first().map(String::as_str) {
             Some("compose") if arguments.last().map(String::as_str) == Some("config") => {
-                Ok(output(0, CONFIG, ""))
+                if self.include_job_only_profile {
+                    let has_job_profile = arguments.windows(2).any(|pair| {
+                        pair[0] == "--profile" && pair[1] == mm::domain::stack::JOB_ONLY_PROFILE
+                    });
+                    let mut rendered = String::from(
+                        "name: shop\nservices:\n  database:\n    image: registry.example.com/shop/database:1\n",
+                    );
+                    if has_job_profile {
+                        rendered.push_str(
+                            "  database-ops:\n    image: registry.example.com/shop/ops@sha256:ff0c6cef00000000000000000000000000000000000000000000000000000000\n    profiles:\n      - mm-job-only\n",
+                        );
+                    }
+                    Ok(output(0, &rendered, ""))
+                } else {
+                    Ok(output(0, CONFIG, ""))
+                }
             }
             Some("image") => {
                 let lacks = arguments
@@ -417,5 +447,79 @@ async fn one_look_finds_every_image_and_only_a_miss_is_looked_up_image_by_image(
             "registry.example.com/shop/search:5"
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn rollout_pull_and_job_pull_include_job_only_profile_services() -> TestResult {
+    const OPS_IMAGE: &str = "registry.example.com/shop/ops@sha256:ff0c6cef00000000000000000000000000000000000000000000000000000000";
+
+    // Stack-wide pull (rollout.pull / PullStacks) pre-pulls role: job services
+    // even when every long-running service's image is already present locally.
+    let podman =
+        Engine::with_job_only_service(&["registry.example.com/shop/database:1"], Pull::Arrives);
+    PodmanComposeRuntime::with_executable(podman.clone(), "podman")
+        .pull_images(&target(vec![login()]), None, Duration::from_secs(60))
+        .await?;
+    assert_eq!(podman.pulled(), [OPS_IMAGE]);
+    assert!(
+        podman
+            .records()
+            .iter()
+            .filter(|record| record.arguments.first().map(String::as_str) == Some("pull"))
+            .all(|record| {
+                record
+                    .environment_keys
+                    .contains(&"REGISTRY_AUTH_FILE".to_owned())
+                    && record
+                        .environment_keys
+                        .contains(&"DOCKER_CONFIG".to_owned())
+            }),
+        "podman pull receives registry auth"
+    );
+
+    let docker =
+        Engine::with_job_only_service(&["registry.example.com/shop/database:1"], Pull::Arrives);
+    DockerComposeRuntime::new(docker.clone())
+        .pull_images(&target(vec![login()]), None, Duration::from_secs(60))
+        .await?;
+    assert_eq!(docker.pulled(), [OPS_IMAGE]);
+
+    // Job launch pre-pull (before `compose run`) also sees role: job services
+    // and pulls them directly with registry auth when missing, or skips them
+    // once already pre-pulled into the engine's local store.
+    for kind in [RuntimeKind::PodmanCompose, RuntimeKind::DockerCompose] {
+        let missing = Engine::with_job_only_service(&[], Pull::Arrives);
+        RuntimeOperationsAdapter::new(kind, missing.clone(), Arc::new(NoStreams))
+            .pull_image(
+                &target(vec![login()]),
+                "database-ops",
+                Duration::from_secs(60),
+            )
+            .await?;
+        assert_eq!(missing.pulled(), [OPS_IMAGE], "{kind:?}");
+        let auth = match kind {
+            RuntimeKind::PodmanCompose => "REGISTRY_AUTH_FILE",
+            RuntimeKind::DockerCompose => "DOCKER_CONFIG",
+        };
+        assert!(
+            missing
+                .records()
+                .iter()
+                .filter(|record| record.arguments.first().map(String::as_str) == Some("pull"))
+                .all(|record| record.environment_keys.contains(&auth.to_owned())),
+            "{kind:?}"
+        );
+
+        let present = Engine::with_job_only_service(&[OPS_IMAGE], Pull::Arrives);
+        RuntimeOperationsAdapter::new(kind, present.clone(), Arc::new(NoStreams))
+            .pull_image(
+                &target(vec![login()]),
+                "database-ops",
+                Duration::from_secs(60),
+            )
+            .await?;
+        assert!(present.pulled().is_empty(), "{kind:?}");
+    }
     Ok(())
 }
