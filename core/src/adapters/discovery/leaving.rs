@@ -139,12 +139,11 @@ impl NameResolver {
     /// it anyway.
     #[must_use]
     pub fn leave_confirmed(&self, id: &str) -> bool {
-        // Before every other node was asked once, they are not known yet.
-        if !*self.asked.borrow() {
-            return false;
-        }
         let id = short(id);
         let state = self.read();
+        if !state.without_networks && !*self.asked.borrow() {
+            return false;
+        }
         let Some((marked, at)) = state.leaves.own.get(id) else {
             return false;
         };

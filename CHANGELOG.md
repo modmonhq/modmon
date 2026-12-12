@@ -47,6 +47,11 @@ whose `mmd` is older than 0.2.3.
   writing it to `/etc/wireguard`, which the unit's `ProtectSystem=strict`
   keeps read-only, so `mmd mesh up` failed on every boot and rollouts waited
   on the node until they timed out.
+- A start-first replacement on a cluster node that holds no cluster network
+  no longer waits forever for the other nodes to confirm that the old
+  container left their answers: no node answers with its containers, so the
+  leave is confirmed at once. Before, the second deployment of a service
+  placed on several nodes hung on such clusters.
 
 ## [0.2.2] - 2026-12-10
 
