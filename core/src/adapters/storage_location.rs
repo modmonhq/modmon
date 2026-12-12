@@ -248,6 +248,8 @@ fn helper_arguments(
         "ALL",
         "--cap-add",
         "DAC_OVERRIDE",
+        "--cap-add",
+        "FOWNER",
         "--security-opt",
         "no-new-privileges",
         "--security-opt",

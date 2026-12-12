@@ -269,9 +269,10 @@ pub(crate) fn write_volume_delete_plan(
     }
     writeln!(
         writer,
-        "\nTo delete it: mm target storage delete {} --stack {} --plan {}",
+        "\nTo delete it: mm target storage delete {} --stack {} --node {} --plan {}",
         terminal_safe(&plan.volume),
         terminal_safe(&plan.stack),
+        terminal_safe(&plan.node),
         plan.plan_hash,
     )
     .map_err(output_error)
@@ -288,7 +289,7 @@ pub(crate) fn write_volume_deleted(
     let mut writer = stdout.lock();
     writeln!(
         writer,
-        "Deleted shared volume {}/{}: {} on {} is gone.",
+        "Deleted volume {}/{}: {} on {} is gone.",
         terminal_safe(&deleted.stack),
         terminal_safe(&deleted.volume),
         terminal_safe(&deleted.path),
