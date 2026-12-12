@@ -225,38 +225,7 @@ pub(super) fn generated_overlay(
         });
     }
     drain_labels(&input, &labels, &mut services)?;
-    for volume in &input.shared.volumes {
-        development.volumes.insert(
-            volume.key.clone(),
-            GeneratedVolume {
-                name: volume.engine.name.clone(),
-                labels: super::shared_volumes::NodeVolumes::volume_labels(
-                    input.document,
-                    input.environment,
-                    input.stack,
-                    &volume.key,
-                ),
-                driver: Some("local"),
-                driver_opts: volume.engine.driver_opts.clone(),
-            },
-        );
-    }
-    for volume in input.located {
-        development.volumes.insert(
-            volume.volume.clone(),
-            GeneratedVolume {
-                name: volume.engine_volume.clone(),
-                labels: super::located_volumes::volume_labels(
-                    input.document,
-                    input.environment,
-                    input.stack,
-                    volume,
-                ),
-                driver: Some("local"),
-                driver_opts: volume.driver_opts(),
-            },
-        );
-    }
+    placed_volumes(&input, &mut development.volumes);
     let bytes = serde_yaml_ng::to_string(&GeneratedOverlay {
         services,
         networks,
@@ -278,6 +247,44 @@ pub(super) fn generated_overlay(
         preserved_volumes: development.manifests.into_values().collect(),
         masked_paths: development.masked.into_iter().collect(),
     })
+}
+
+fn placed_volumes(
+    input: &GeneratedOverlayInput<'_>,
+    volumes: &mut BTreeMap<String, GeneratedVolume>,
+) {
+    for volume in &input.shared.volumes {
+        volumes.insert(
+            volume.key.clone(),
+            GeneratedVolume {
+                name: volume.engine.name.clone(),
+                labels: super::shared_volumes::NodeVolumes::volume_labels(
+                    input.document,
+                    input.environment,
+                    input.stack,
+                    &volume.key,
+                ),
+                driver: Some("local"),
+                driver_opts: volume.engine.driver_opts.clone(),
+            },
+        );
+    }
+    for volume in input.located {
+        volumes.insert(
+            volume.volume.clone(),
+            GeneratedVolume {
+                name: volume.engine_volume.clone(),
+                labels: super::located_volumes::volume_labels(
+                    input.document,
+                    input.environment,
+                    input.stack,
+                    volume,
+                ),
+                driver: Some("local"),
+                driver_opts: volume.driver_opts(),
+            },
+        );
+    }
 }
 
 fn turn_off_healthchecks(

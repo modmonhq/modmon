@@ -115,6 +115,14 @@ pub(super) async fn status_here(
             sizes,
         )
         .await?;
+        status.mounted.retain(|name| {
+            !status.locations.iter().any(|location| {
+                location
+                    .volumes
+                    .iter()
+                    .any(|volume| volume.stack == name.stack && volume.volume == name.volume)
+            })
+        });
     }
     Ok(status)
 }

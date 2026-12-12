@@ -40,6 +40,14 @@ whose `mmd` is older than 0.2.3.
   - A client refuses to plan a located volume for a host whose `mmd` is older
     than 0.2.3, which would keep the volume in the engine's default place.
 
+### Fixed
+
+- A cluster node that reboots joins the mesh again: `mm-mesh.service` passes
+  the node's WireGuard private key to `wg set` over standard input instead of
+  writing it to `/etc/wireguard`, which the unit's `ProtectSystem=strict`
+  keeps read-only, so `mmd mesh up` failed on every boot and rollouts waited
+  on the node until they timed out.
+
 ## [0.2.2] - 2026-12-10
 
 Remote protocol: 1.

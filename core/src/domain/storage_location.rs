@@ -58,7 +58,6 @@ const fn mount_required() -> bool {
     true
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)]
 const fn is_true(value: &bool) -> bool {
     *value
 }

@@ -5,7 +5,6 @@
 
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -147,23 +146,15 @@ impl Kernel {
 
     pub(super) async fn set_private_key(
         &self,
-        key_directory: &Path,
         interface: &str,
         private_key: &Zeroizing<String>,
     ) -> Result<(), MmError> {
-        let path = key_directory.join(format!("{interface}.key"));
-        write_key_file(key_directory, &path, private_key)?;
-        let path_text = path.to_string_lossy().into_owned();
-        let result = self
-            .output("wg", &["set", interface, "private-key", &path_text])
-            .await
-            .map(drop);
-        let removed = std::fs::remove_file(&path);
-        result?;
-        removed.map_err(|source| MmError::Io {
-            context: format!("removing {path_text}"),
-            source,
-        })
+        let stdin = Zeroizing::new(format!("{}\n", private_key.trim()));
+        self.wg_with_stdin(
+            &["set", interface, "private-key", "/dev/stdin"],
+            Some(stdin),
+        )
+        .await
     }
 
     /// A new private key, as `wg genkey` makes it. It is never logged: the
@@ -397,30 +388,4 @@ fn read_field(peer: &mut KernelPeer, field: &str, values: &[&str]) {
         "persistent-keepalive" => peer.keepalive = first.trim().parse().ok(),
         _ => {}
     }
-}
-
-fn write_key_file(
-    directory: &Path,
-    path: &Path,
-    private_key: &Zeroizing<String>,
-) -> Result<(), MmError> {
-    use std::io::Write as _;
-    let io = |context: String| move |source| MmError::Io { context, source };
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder
-        .create(directory)
-        .map_err(io(format!("creating {}", directory.display())))?;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options
-        .open(path)
-        .map_err(io(format!("writing {}", path.display())))?;
-    let text = Zeroizing::new(format!("{}\n", private_key.trim()));
-    file.write_all(text.as_bytes())
-        .map_err(io(format!("writing {}", path.display())))
 }
