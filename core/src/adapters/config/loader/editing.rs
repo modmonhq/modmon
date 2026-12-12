@@ -339,6 +339,7 @@ fn initial_config(root: &Path, requested_name: Option<&str>) -> MmConfig {
                 networks: Vec::new(),
                 ingress: Default::default(),
                 shared_volumes: Vec::new(),
+                volumes: Default::default(),
                 after: Vec::new(),
                 storage: None,
             },
@@ -369,6 +370,7 @@ fn initial_config(root: &Path, requested_name: Option<&str>) -> MmConfig {
         hardening: None,
         release_inputs: Default::default(),
         host_runtimes: None,
+        host_locations: None,
         release: None,
         development: Default::default(),
     }

@@ -23,6 +23,50 @@ impl RemoteEnvironment {
         self
     }
 
+    /// The oldest `mmd` that plans what the configuration asks for, and
+    /// why.
+    #[must_use]
+    pub fn requiring_mmd(mut self, required: Option<(&'static str, String)>) -> Self {
+        self.required_mmd = required;
+        self
+    }
+
+    /// Refuses to plan for a host whose `mmd` is older than the
+    /// configuration needs. A host that did not say is left to the plan.
+    pub(super) fn check_required_hosts(
+        &self,
+        selected: &[&RemoteNode],
+        facts: Option<&[Option<crate::domain::remote::NodeFacts>]>,
+    ) -> Result<(), MmError> {
+        let (Some((oldest, why)), Some(facts)) = (&self.required_mmd, facts) else {
+            return Ok(());
+        };
+        let older = selected
+            .iter()
+            .zip(facts)
+            .filter_map(|(node, facts)| {
+                let version = &facts.as_ref()?.daemon_version;
+                let older = crate::domain::version_pin::newer(oldest, version)
+                    == Some(std::cmp::Ordering::Greater);
+                let label = if self.is_cluster() {
+                    format!("node '{}'", self.name_of(node))
+                } else {
+                    format!("the host of target '{}'", self.target)
+                };
+                older.then(|| format!("{label} runs mmd {version}"))
+            })
+            .collect::<Vec<_>>();
+        if older.is_empty() {
+            return Ok(());
+        }
+        Err(MmError::Environment {
+            message: format!(
+                "{}, and {why}, which needs mmd {oldest} or later: an older one plans without it. Upgrade the hosts first: `mm target setup plan --upgrade`, then apply that plan",
+                older.join("; ")
+            ),
+        })
+    }
+
     #[must_use]
     pub fn version_pin(&self) -> Option<&VersionPin> {
         self.version_pin.as_ref()

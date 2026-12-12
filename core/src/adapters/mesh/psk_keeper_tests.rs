@@ -45,7 +45,11 @@ impl ProcessRunner for MockWg {
                 && let (Some(peer_pub), Some(path)) = (args.get(3), args.get(pos + 1))
             {
                 let content = if path == "/dev/stdin" {
-                    stdin.as_deref().map(String::as_str).unwrap_or_default().to_owned()
+                    stdin
+                        .as_deref()
+                        .map(String::as_str)
+                        .unwrap_or_default()
+                        .to_owned()
                 } else {
                     std::fs::read_to_string(path).unwrap_or_default()
                 };

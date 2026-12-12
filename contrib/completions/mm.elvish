@@ -4776,8 +4776,8 @@ set edit:completion:arg-completer[mm] = {|@words|
             cand --help 'Print help'
             cand -V 'Print version'
             cand --version 'Print version'
-            cand status 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Exits 3 when a node does not answer or cannot reach the storage node'
-            cand delete 'Delete a shared volume''s files from the storage node. Without --plan this prints what would be removed. Refused while a container on any node uses the volume. This is the only command that removes shared data: taking a volume out of `shared-volumes` keeps it'
+            cand status 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Then each host''s storage locations: whether each is mounted, its free space, and the environment''s volumes in it. Exits 3 when a node does not answer, cannot reach the storage node, or has a location in use that it cannot use'
+            cand delete 'Delete a shared volume''s files from the storage node, or a volume''s directory from a host''s storage location. Without --plan this prints what would be removed. Refused while a container uses the volume. This is the only command that removes this data: taking a volume out of `shared-volumes` or `volumes:` keeps it'
             cand help 'Print this message or the help of the given subcommand(s)'
         }
         &'mm;target;storage;status'= {
@@ -4795,6 +4795,7 @@ set edit:completion:arg-completer[mm] = {|@words|
         }
         &'mm;target;storage;delete'= {
             cand --stack 'The stack the volume belongs to, when more than one stack keeps a volume of this name'
+            cand --node 'The node whose storage location keeps the volume, when more than one node of a cluster keeps one of this name'
             cand --plan 'Delete what the plan with this hash showed, as printed without --plan'
             cand --root 'Project root or a path inside the project'
             cand -e 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)'
@@ -4810,8 +4811,8 @@ set edit:completion:arg-completer[mm] = {|@words|
             cand --version 'Print version'
         }
         &'mm;target;storage;help'= {
-            cand status 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Exits 3 when a node does not answer or cannot reach the storage node'
-            cand delete 'Delete a shared volume''s files from the storage node. Without --plan this prints what would be removed. Refused while a container on any node uses the volume. This is the only command that removes shared data: taking a volume out of `shared-volumes` keeps it'
+            cand status 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Then each host''s storage locations: whether each is mounted, its free space, and the environment''s volumes in it. Exits 3 when a node does not answer, cannot reach the storage node, or has a location in use that it cannot use'
+            cand delete 'Delete a shared volume''s files from the storage node, or a volume''s directory from a host''s storage location. Without --plan this prints what would be removed. Refused while a container uses the volume. This is the only command that removes this data: taking a volume out of `shared-volumes` or `volumes:` keeps it'
             cand help 'Print this message or the help of the given subcommand(s)'
         }
         &'mm;target;storage;help;status'= {
@@ -5290,8 +5291,8 @@ set edit:completion:arg-completer[mm] = {|@words|
         &'mm;target;help;mesh;rotate-psk'= {
         }
         &'mm;target;help;storage'= {
-            cand status 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Exits 3 when a node does not answer or cannot reach the storage node'
-            cand delete 'Delete a shared volume''s files from the storage node. Without --plan this prints what would be removed. Refused while a container on any node uses the volume. This is the only command that removes shared data: taking a volume out of `shared-volumes` keeps it'
+            cand status 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Then each host''s storage locations: whether each is mounted, its free space, and the environment''s volumes in it. Exits 3 when a node does not answer, cannot reach the storage node, or has a location in use that it cannot use'
+            cand delete 'Delete a shared volume''s files from the storage node, or a volume''s directory from a host''s storage location. Without --plan this prints what would be removed. Refused while a container uses the volume. This is the only command that removes this data: taking a volume out of `shared-volumes` or `volumes:` keeps it'
         }
         &'mm;target;help;storage;status'= {
         }
@@ -6279,8 +6280,8 @@ set edit:completion:arg-completer[mm] = {|@words|
         &'mm;help;target;mesh;rotate-psk'= {
         }
         &'mm;help;target;storage'= {
-            cand status 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Exits 3 when a node does not answer or cannot reach the storage node'
-            cand delete 'Delete a shared volume''s files from the storage node. Without --plan this prints what would be removed. Refused while a container on any node uses the volume. This is the only command that removes shared data: taking a volume out of `shared-volumes` keeps it'
+            cand status 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Then each host''s storage locations: whether each is mounted, its free space, and the environment''s volumes in it. Exits 3 when a node does not answer, cannot reach the storage node, or has a location in use that it cannot use'
+            cand delete 'Delete a shared volume''s files from the storage node, or a volume''s directory from a host''s storage location. Without --plan this prints what would be removed. Refused while a container uses the volume. This is the only command that removes this data: taking a volume out of `shared-volumes` or `volumes:` keeps it'
         }
         &'mm;help;target;storage;status'= {
         }

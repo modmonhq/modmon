@@ -36,6 +36,9 @@ pub struct WorkspaceSelection {
     /// Set by `mmd`: what its host policy says about OCI runtimes. Plans
     /// made from this selection keep to it.
     pub host_runtimes: Option<Arc<crate::domain::hardening::HostRuntimes>>,
+    /// Set by `mmd`: the storage locations its host policy declares, as it
+    /// found them. Plans place volumes in them.
+    pub host_locations: Option<Arc<crate::domain::storage_location::HostLocations>>,
     /// Set by `mmd` for an environment on rootful Podman: where each
     /// service gets user ids of its own that mm chooses and knows.
     pub user_ids: Option<Arc<dyn crate::app::ports::ServiceUserIds>>,
@@ -56,6 +59,7 @@ pub struct WorkspaceSelection {
 pub struct DocumentScope<'a> {
     pub node: Option<&'a crate::domain::placement::NodeScope>,
     pub host_runtimes: Option<&'a crate::domain::hardening::HostRuntimes>,
+    pub host_locations: Option<&'a crate::domain::storage_location::HostLocations>,
     pub user_ids: Option<&'a Arc<dyn crate::app::ports::ServiceUserIds>>,
     pub development_with: &'a [String],
 }
@@ -70,6 +74,7 @@ impl WorkspaceSelection {
             target: None,
             node: None,
             host_runtimes: None,
+            host_locations: None,
             user_ids: None,
             host_values: false,
             release: None,
@@ -94,6 +99,7 @@ impl WorkspaceSelection {
         DocumentScope {
             node: self.node.as_ref(),
             host_runtimes: self.host_runtimes.as_deref(),
+            host_locations: self.host_locations.as_deref(),
             user_ids: self.user_ids.as_ref(),
             development_with: &self.development_with,
         }

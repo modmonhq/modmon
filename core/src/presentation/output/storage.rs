@@ -1,5 +1,6 @@
-//! The shared volumes of a cluster target: their status, the lines of a
-//! deployment plan, and what deleting one removes.
+//! The shared volumes of a cluster target and the storage locations of a
+//! target's hosts: their status, the lines of a deployment plan, and what
+//! deleting a volume removes.
 
 use super::*;
 use crate::domain::shared_storage::{
@@ -81,6 +82,23 @@ pub(crate) fn write_storage_report(
     }
     let stdout = crate::presentation::record::stdout();
     let mut writer = stdout.lock();
+    if !report.storage_node.is_empty() {
+        write_shared(&mut writer, report)?;
+    }
+    write_locations(&mut writer, report)?;
+    if report.problems.is_empty() {
+        let fine = if report.storage_node.is_empty() {
+            "\nNothing is wrong with the storage locations."
+        } else {
+            "\nEvery node reaches the storage node."
+        };
+        return writeln!(writer, "{fine}").map_err(output_error);
+    }
+    writeln!(writer, "\nProblems:").map_err(output_error)?;
+    write_diagnostics(&mut writer, &report.problems)
+}
+
+fn write_shared(writer: &mut impl Write, report: &StorageReport) -> Result<(), MmError> {
     let disk = match (report.free_bytes, report.total_bytes) {
         (Some(free), Some(total)) => {
             format!(", {} free of {}", disk_size(free), disk_size(total))
@@ -108,45 +126,105 @@ pub(crate) fn write_storage_report(
     }
     writeln!(writer).map_err(output_error)?;
     for node in &report.nodes {
-        let says = match &node.status {
-            None => format!(
-                "no answer: {}",
-                node.problem.as_deref().unwrap_or("unknown")
-            ),
-            Some(status) if status.serves && status.reachable => format!(
-                "keeps the volumes and serves them on {}",
-                status.address.map_or_else(
-                    || "its mesh address".to_owned(),
-                    |address| address.to_string()
-                )
-            ),
-            Some(status) if status.reachable => match status.reach_ms.unwrap_or_default() {
-                0 => format!("reaches {} in under 1 ms", report.storage_node),
-                took => format!("reaches {} in {took} ms", report.storage_node),
-            },
-            Some(status) if status.serves => format!(
-                "keeps the volumes, and its storage server does not answer: {}",
-                status.problem.as_deref().unwrap_or("no reason given")
-            ),
-            Some(status) => format!(
-                "cannot reach {}: {}",
-                report.storage_node,
-                status.problem.as_deref().unwrap_or("no reason given")
-            ),
-        };
         writeln!(
             writer,
             "  {:<24} {}",
             terminal_safe(&node.name),
-            terminal_safe(&says)
+            terminal_safe(&node_says(report, node))
         )
         .map_err(output_error)?;
     }
-    if report.problems.is_empty() {
-        return writeln!(writer, "\nEvery node reaches the storage node.").map_err(output_error);
+    Ok(())
+}
+
+fn node_says(
+    report: &StorageReport,
+    node: &crate::domain::shared_storage::StorageNodeReport,
+) -> String {
+    match &node.status {
+        None => format!(
+            "no answer: {}",
+            node.problem.as_deref().unwrap_or("unknown")
+        ),
+        Some(status) if status.serves && status.reachable => format!(
+            "keeps the volumes and serves them on {}",
+            status.address.map_or_else(
+                || "its mesh address".to_owned(),
+                |address| address.to_string()
+            )
+        ),
+        Some(status) if status.reachable => match status.reach_ms.unwrap_or_default() {
+            0 => format!("reaches {} in under 1 ms", report.storage_node),
+            took => format!("reaches {} in {took} ms", report.storage_node),
+        },
+        Some(status) if status.serves => format!(
+            "keeps the volumes, and its storage server does not answer: {}",
+            status.problem.as_deref().unwrap_or("no reason given")
+        ),
+        Some(status) => format!(
+            "cannot reach {}: {}",
+            report.storage_node,
+            status.problem.as_deref().unwrap_or("no reason given")
+        ),
     }
-    writeln!(writer, "\nProblems:").map_err(output_error)?;
-    write_diagnostics(&mut writer, &report.problems)
+}
+
+/// Each host's storage locations, and the environment's volumes in each.
+fn write_locations(writer: &mut impl Write, report: &StorageReport) -> Result<(), MmError> {
+    let hosts = report
+        .nodes
+        .iter()
+        .filter_map(|node| Some((node, node.status.as_ref()?)))
+        .filter(|(_, status)| !status.locations.is_empty())
+        .collect::<Vec<_>>();
+    if hosts.is_empty() {
+        if report.storage_node.is_empty() {
+            writeln!(
+                writer,
+                "Target {}: the host declares no storage locations. A host admin declares them under `storage.locations` in /etc/mm/host.yaml",
+                terminal_safe(&report.target)
+            )
+            .map_err(output_error)?;
+        }
+        return Ok(());
+    }
+    if !report.storage_node.is_empty() {
+        writeln!(writer).map_err(output_error)?;
+    }
+    writeln!(
+        writer,
+        "Storage locations of target {}:",
+        terminal_safe(&report.target)
+    )
+    .map_err(output_error)?;
+    for (node, status) in hosts {
+        let prefix = if report.nodes.len() > 1 {
+            format!("{}: ", node.name)
+        } else {
+            String::new()
+        };
+        for location in &status.locations {
+            writeln!(
+                writer,
+                "\n  {}",
+                terminal_safe(&format!("{prefix}{}", location.line()))
+            )
+            .map_err(output_error)?;
+            if location.volumes.is_empty() && location.problem.is_none() {
+                writeln!(writer, "    no volume of this environment").map_err(output_error)?;
+            }
+            for volume in &location.volumes {
+                writeln!(
+                    writer,
+                    "    {:<24} {}",
+                    terminal_safe(&format!("{}/{}", volume.stack, volume.volume)),
+                    contents(volume.bytes, volume.files, true)
+                )
+                .map_err(output_error)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The shared volumes of a deployment plan: where each one's files are
@@ -172,7 +250,7 @@ pub(crate) fn write_volume_delete_plan(
     let mut writer = stdout.lock();
     writeln!(
         writer,
-        "Delete shared volume {}/{}\n  on:      {}\n  removes: {} with everything in it ({})\n  This cannot be undone: mm keeps no copy and makes no backup.",
+        "Delete volume {}/{}\n  on:      {}\n  removes: {} with everything in it ({})\n  This cannot be undone: mm keeps no copy and makes no backup.",
         terminal_safe(&plan.stack),
         terminal_safe(&plan.volume),
         terminal_safe(&plan.node),
@@ -183,7 +261,7 @@ pub(crate) fn write_volume_delete_plan(
     if plan.declared {
         writeln!(
             writer,
-            "  stacks.{}.shared-volumes still lists '{}': the next deployment that uses it creates it again, empty.",
+            "  stacks.{} still lists '{}': the next deployment that uses it creates it again, empty.",
             terminal_safe(&plan.stack),
             terminal_safe(&plan.volume),
         )

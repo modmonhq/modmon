@@ -1,6 +1,6 @@
 //! The project's configuration as a remote host's `mmd` reads it: with what
-//! the host's policy says about OCI runtimes, so every plan made from it
-//! keeps to that policy.
+//! the host's policy says about OCI runtimes and storage locations, so every
+//! plan made from it keeps to that policy.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,22 +9,36 @@ use crate::app::ports::{ProjectDocumentStore, ProjectInitialization};
 use crate::domain::config::ConfigDocument;
 use crate::domain::error::MmError;
 use crate::domain::hardening::HostRuntimes;
+use crate::domain::storage_location::HostLocations;
 
 /// A document store that reads every configuration under one host's
 /// runtime policy.
 pub struct HostDocuments {
     inner: Arc<dyn ProjectDocumentStore>,
     runtimes: HostRuntimes,
+    locations: Option<HostLocations>,
 }
 
 impl HostDocuments {
     #[must_use]
     pub fn new(inner: Arc<dyn ProjectDocumentStore>, runtimes: HostRuntimes) -> Self {
-        Self { inner, runtimes }
+        Self {
+            inner,
+            runtimes,
+            locations: None,
+        }
+    }
+
+    /// The same store, placing volumes in the host's storage locations.
+    #[must_use]
+    pub fn with_locations(mut self, locations: Option<HostLocations>) -> Self {
+        self.locations = locations;
+        self
     }
 
     fn on_host(&self, mut document: ConfigDocument) -> ConfigDocument {
         document.config.host_runtimes = Some(self.runtimes.clone());
+        document.config.host_locations.clone_from(&self.locations);
         document
     }
 }

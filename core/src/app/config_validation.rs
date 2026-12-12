@@ -54,6 +54,7 @@ mod secret_store;
 mod secrets_bindings;
 mod shared_volumes;
 mod stacks_networks;
+mod storage_locations;
 mod user_namespace;
 
 use cluster_compose::validate_cluster_compose;
@@ -88,6 +89,8 @@ use secrets_bindings::*;
 use shared_volumes::validate_shared_volumes;
 pub(crate) use stacks_networks::ingress_route_name;
 use stacks_networks::*;
+pub(crate) use storage_locations::location_diagnostics;
+use storage_locations::validate_storage_locations;
 use user_namespace::validate_user_namespaces;
 
 struct ValidationIndexes {
@@ -156,6 +159,7 @@ pub fn validate(document: &ConfigDocument, environment: &str) -> ValidationRepor
     validate_development(&context, &mut report);
     validate_cluster_compose(&context, &mut report);
     validate_shared_volumes(&context, &mut report);
+    validate_storage_locations(&context, &mut report);
     validate_user_namespaces(&context, &mut report);
     validate_host_network(&context, &mut report);
     validate_rollout(&context, &mut report);

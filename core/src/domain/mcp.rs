@@ -280,8 +280,9 @@ pub enum McpReadKind {
     Mesh,
     /// The shared volumes of a cluster target: the node that keeps them,
     /// each volume's size and the nodes that have it mounted, whether every
-    /// node reaches the storage node, and what is wrong: what
-    /// `mm target storage status` prints.
+    /// node reaches the storage node; each host's storage locations, whether
+    /// each is mounted, its free space, and the volumes in it; and what is
+    /// wrong: what `mm target storage status` prints.
     Storage,
     /// What each service name resolves to on the networks that span a
     /// cluster target's nodes: every container behind the name, its node

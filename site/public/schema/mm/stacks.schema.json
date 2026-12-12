@@ -130,6 +130,20 @@
         "domain"
       ]
     },
+    "LocationChoice": {
+      "description": "`location:` of a volume in `mm.yaml`: one location for every\nenvironment that runs on a remote host, or one per environment.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      ]
+    },
     "StackConfig": {
       "type": "object",
       "properties": {
@@ -167,12 +181,37 @@
           "items": {
             "type": "string"
           }
+        },
+        "volumes": {
+          "description": "Where the host keeps some of this stack's top-level Compose volumes,\nby volume key. A volume left out stays in the engine's default\nplace.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/StackVolumeConfig"
+          }
         }
       },
       "additionalProperties": false,
       "required": [
         "files"
       ]
+    },
+    "StackVolumeConfig": {
+      "description": "`stacks.<stack>.volumes.<volume>` in `mm.yaml`.",
+      "type": "object",
+      "properties": {
+        "location": {
+          "description": "The storage location of the host that keeps this volume, by the\nname the host's policy gives it under `storage.locations`: one name\nfor every environment on a remote target, or a mapping from\nenvironment to name. Environments it leaves out, and every\nenvironment on this machine, keep the volume in the engine's\ndefault place.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocationChoice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

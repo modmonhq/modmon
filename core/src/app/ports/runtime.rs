@@ -271,6 +271,18 @@ pub trait LocalDeploymentRuntime: Send + Sync {
         name: &str,
         resource: &str,
     ) -> Result<(), MmError>;
+    /// Makes the directory of a volume in a storage location ready before
+    /// a container mounts it: checks that the location is still where the
+    /// plan found it, and mounted when it has to be, and creates the
+    /// directory.
+    async fn prepare_located_volume(
+        &self,
+        _volume: &crate::domain::storage_location::LocatedVolume,
+    ) -> Result<(), MmError> {
+        Err(MmError::Environment {
+            message: "this runtime cannot keep volumes in storage locations".to_owned(),
+        })
+    }
     async fn set_volume_owner(
         &self,
         _target: &NamedTarget,

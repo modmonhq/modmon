@@ -198,6 +198,23 @@ impl LocalDeploymentRuntime for PodmanComposeRuntime {
         }
     }
 
+    async fn prepare_located_volume(
+        &self,
+        volume: &crate::domain::storage_location::LocatedVolume,
+    ) -> Result<(), MmError> {
+        crate::adapters::storage_location::check_still_there(volume)?;
+        let args = crate::adapters::storage_location::create_directory_arguments(
+            volume,
+            crate::adapters::runtime::VOLUME_HELPER_IMAGE,
+        );
+        let output = self
+            .process
+            .run(self.command_spec(args).timeout(Duration::from_secs(300)))
+            .await?;
+        self.ensure_success(output)?;
+        Ok(())
+    }
+
     async fn set_volume_owner(
         &self,
         target: &NamedTarget,

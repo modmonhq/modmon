@@ -59,15 +59,20 @@ fn check(path: &Path) -> Result<(), String> {
                 .to_owned(),
         );
     }
-    match PROTECTED
-        .iter()
-        .map(Path::new)
-        .find(|protected| path.starts_with(protected) || protected.starts_with(path))
-    {
+    match protected(path) {
         Some(protected) => Err(format!(
             "holds or is inside {}, which would give the service root on the host; list only paths without sockets or secrets, such as /proc and /sys",
             protected.display()
         )),
         None => Ok(()),
     }
+}
+
+/// The protected path that `path` holds or is inside, if any.
+#[must_use]
+pub fn protected(path: &Path) -> Option<&'static Path> {
+    PROTECTED
+        .iter()
+        .map(Path::new)
+        .find(|protected| path.starts_with(protected) || protected.starts_with(path))
 }

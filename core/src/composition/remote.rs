@@ -322,9 +322,14 @@ impl crate::app::ports::RemoteUseCases for DaemonUseCaseAdapter {
         storage_node: &str,
         sizes: bool,
     ) -> Result<crate::domain::shared_storage::StorageNodeStatus, MmError> {
-        super::storage::node(self.storage.as_ref())?
-            .status(super::storage::scope(context), storage_node, sizes)
-            .await
+        let storage = self.storage.as_ref();
+        super::storage::status_here(
+            storage,
+            self.host_policy.as_deref(),
+            context,
+            (storage_node, sizes),
+        )
+        .await
     }
 
     async fn plan_volume_delete(
@@ -332,8 +337,8 @@ impl crate::app::ports::RemoteUseCases for DaemonUseCaseAdapter {
         context: &crate::app::ports::RemoteRequestContext,
         volume: &crate::domain::shared_storage::VolumeName,
     ) -> Result<crate::domain::shared_storage::VolumeDeletePlan, MmError> {
-        super::storage::node(self.storage.as_ref())?
-            .plan_delete(super::storage::scope(context), volume)
+        let storage = self.storage.as_ref();
+        super::storage::plan_delete_here(storage, self.host_policy.as_deref(), context, volume)
             .await
     }
 
@@ -343,9 +348,9 @@ impl crate::app::ports::RemoteUseCases for DaemonUseCaseAdapter {
         volume: &crate::domain::shared_storage::VolumeName,
         plan_hash: &str,
     ) -> Result<crate::domain::shared_storage::VolumeDeleted, MmError> {
-        super::storage::node(self.storage.as_ref())?
-            .delete(super::storage::scope(context), volume, plan_hash)
-            .await
+        let storage = self.storage.as_ref();
+        let policy = self.host_policy.as_deref();
+        super::storage::delete_here(storage, policy, context, (volume, plan_hash)).await
     }
 
     async fn status(

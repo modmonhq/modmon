@@ -175,7 +175,7 @@ pub(crate) use remote::{
 pub(crate) use runtime::RuntimeComposition;
 pub(crate) use services::*;
 pub(crate) use storage::{delete_volume, plan_volume_delete, target_storage};
-pub use storage::{shared_storage, shared_storage_host, storage_keeper};
+pub use storage::{location_keeper, shared_storage, shared_storage_host, storage_keeper};
 pub use target_trust::TargetTrustReview;
 pub(crate) use target_trust::trust_repo_target;
 pub(crate) use targets::{

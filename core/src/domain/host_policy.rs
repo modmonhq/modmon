@@ -273,6 +273,13 @@ pub struct HostPolicy {
     /// ones a deployment needs; `DEFAULT_KEEP_COMMITS` when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_commits: Option<u32>,
+    /// Where projects may place named volumes besides the engine's
+    /// default, such as a second disk.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::domain::storage_location::HostStorage::is_empty"
+    )]
+    pub storage: crate::domain::storage_location::HostStorage,
 }
 
 impl HostPolicy {
@@ -315,6 +322,7 @@ impl HostPolicy {
             ));
         }
         self.validate_host_paths()?;
+        self.storage.validate()?;
         for (id, project) in &self.projects {
             if project.name.is_empty()
                 || (project.delivery.is_fetch() && project.origin.trim().is_empty())
@@ -736,6 +744,7 @@ impl PolicyBuilder {
 mod enrollment;
 #[path = "host_policy/host_paths.rs"]
 mod host_paths;
+pub use host_paths::protected;
 #[path = "host_policy/keys.rs"]
 mod keys;
 #[path = "host_policy/metrics.rs"]

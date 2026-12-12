@@ -17,3 +17,10 @@ projects:
       production: [main]
     ceiling:
       production: { level: deploy }
+# Places besides the engine's volume directory where a project may put a
+# named volume by name (`stacks.<stack>.volumes.<volume>.location`).
+# storage:
+#   locations:
+#     bulk:
+#       path: /mnt/bulk # a disk's mount point
+#       # require-mount: false # only for a location that is a plain directory

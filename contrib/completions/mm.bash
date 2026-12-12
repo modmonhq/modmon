@@ -24526,13 +24526,17 @@ _mm() {
             return 0
             ;;
         mm__subcmd__target__subcmd__storage__subcmd__delete)
-            opts="-e -h -V --stack --plan --yes --root --environment --runtime --target --mm-home --output --help --version"
+            opts="-e -h -V --stack --node --plan --yes --root --environment --runtime --target --mm-home --output --help --version"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
             case "${prev}" in
                 --stack)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --node)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;

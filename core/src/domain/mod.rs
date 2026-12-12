@@ -67,6 +67,7 @@ pub mod service_stack;
 pub mod shared_storage;
 pub mod stack;
 pub mod staged;
+pub mod storage_location;
 pub mod stored_state;
 pub mod target;
 pub mod target_ingress;

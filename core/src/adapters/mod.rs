@@ -41,6 +41,7 @@ pub mod services;
 pub mod shared_storage;
 pub mod stack;
 pub mod state;
+pub mod storage_location;
 pub mod target;
 pub mod timing;
 pub mod user_namespace;

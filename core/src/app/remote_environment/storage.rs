@@ -123,7 +123,13 @@ impl RemoteEnvironment {
         declared: &[VolumeName],
         sizes: bool,
     ) -> Result<StorageReport, MmError> {
-        let storage_node = self.storage_node()?;
+        // Without shared volumes to show, a target that names one host, or
+        // one without a storage node, still shows its storage locations.
+        let storage_node = match self.storage_node() {
+            Ok(node) => node,
+            Err(_) if declared.is_empty() => "",
+            Err(error) => return Err(error),
+        };
         let nodes = join_all(
             self.nodes
                 .iter()
@@ -213,7 +219,14 @@ impl RemoteEnvironment {
         &self,
         name: &VolumeName,
         declared: &[VolumeName],
+        node: Option<&str>,
     ) -> Result<VolumeDeletePlan, MmError> {
+        if let Some(holder) = self.location_holder(name, declared, node).await? {
+            return holder
+                .connect()?
+                .plan_volume_delete(holder.scope.clone(), name.clone())
+                .await;
+        }
         self.unused_everywhere(name, declared).await?;
         let (node, transport) = self.storage_transport()?;
         let mut plan = transport
@@ -229,12 +242,60 @@ impl RemoteEnvironment {
         &self,
         name: &VolumeName,
         declared: &[VolumeName],
-        plan_hash: &str,
+        (plan_hash, node): (&str, Option<&str>),
     ) -> Result<VolumeDeleted, MmError> {
+        if let Some(holder) = self.location_holder(name, declared, node).await? {
+            return holder
+                .connect()?
+                .delete_volume(holder.scope.clone(), name.clone(), plan_hash.to_owned())
+                .await;
+        }
         self.unused_everywhere(name, declared).await?;
         let (node, transport) = self.storage_transport()?;
         transport
             .delete_volume(node.scope.clone(), name.clone(), plan_hash.to_owned())
             .await
+    }
+
+    /// The host whose storage locations keep `name`: `node`, or the one
+    /// host that keeps it. `None` when no location keeps it, so it is a
+    /// shared volume if anything.
+    async fn location_holder(
+        &self,
+        name: &VolumeName,
+        declared: &[VolumeName],
+        node: Option<&str>,
+    ) -> Result<Option<&RemoteNode>, MmError> {
+        let report = self.storage_report(declared, false).await?;
+        let holders = report
+            .nodes
+            .iter()
+            .filter(|report| {
+                report
+                    .status
+                    .iter()
+                    .flat_map(|status| &status.locations)
+                    .flat_map(|location| &location.volumes)
+                    .any(|volume| volume.stack == name.stack && volume.volume == name.volume)
+            })
+            .map(|report| report.name.as_str())
+            .filter(|holder| node.is_none_or(|node| node == *holder))
+            .collect::<Vec<_>>();
+        let holder = match holders.as_slice() {
+            [] => return Ok(None),
+            [holder] => *holder,
+            several => {
+                return Err(MmError::Environment {
+                    message: format!(
+                        "nodes {} each keep volume {name} in a storage location; say which one's to delete with `--node`",
+                        several.join(", ")
+                    ),
+                });
+            }
+        };
+        Ok(self
+            .nodes
+            .iter()
+            .find(|candidate| self.name_of(candidate) == holder))
     }
 }

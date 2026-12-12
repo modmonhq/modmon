@@ -168,6 +168,9 @@ stacks:
     files: [compose.yaml, compose.local.yaml]
     networks: [frontend]
     shared-volumes: [uploads] # cluster targets: one directory on every node
+    volumes:
+      db-cold:
+        location: bulk # remote hosts: the host's storage location `bulk`
     after: [db] # stacks that roll out before this one
     ingress:
       - domain: app
@@ -257,6 +260,20 @@ it with `placement:`. The volume must not set `external` or `name` in the
 Compose file. On a target that names one host a shared volume is an ordinary
 volume. See
 [shared volumes across nodes](../remote-daemon.md#shared-volumes-across-nodes).
+
+`volumes` places top-level Compose volumes of the stack in a storage
+location of the remote host: a place the host's policy declares under
+`storage.locations`, such as a second disk. `location` names one location
+for every environment on a remote target, or maps environments to
+locations (`location: {production: bulk}`); environments it leaves out, and
+every environment that runs on this machine, keep the volume where the
+engine keeps volumes. The Compose file keeps the plain named volume
+(`db-cold:/var/lib/db/cold`) and must not set `external`, `name`, `driver`,
+or `driver_opts` on it. A volume cannot be in `shared-volumes` and have a
+location. A host that does not declare the location, or whose location is
+not mounted, refuses the plan with `MM_STORAGE_LOCATION`. It needs `mmd`
+0.2.3 or later on every host that plans it. See
+[keep volumes on another disk](../remote-daemon.md#keep-volumes-on-another-disk).
 
 `after` lists stacks that a deployment rolls out before this one. Without it,
 stacks roll out in name order. A name that is not a stack, a stack that lists

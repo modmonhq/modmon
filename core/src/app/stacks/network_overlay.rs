@@ -146,6 +146,8 @@ pub(super) struct GeneratedOverlayInput<'a> {
     pub restart_defaults: &'a BTreeSet<String>,
     /// The stack's shared volumes that a service of this node mounts.
     pub shared: &'a super::shared_volumes::NodeVolumes,
+    /// The stack's volumes in the host's storage locations.
+    pub located: &'a [crate::domain::storage_location::LocatedVolume],
     /// What hardening and the host's runtime policy add, by service.
     pub security: &'a BTreeMap<String, super::hardening::GeneratedSecurity>,
     pub config_files: &'a super::config_files::StackConfigFiles,
@@ -203,7 +205,10 @@ pub(super) fn generated_overlay(
     let networks = overlay_networks(&input, uses_development_services);
     let mut development = development_volumes(&input, &labels, &mut services)?;
     // A shared volume keeps its key; the overlay says where its files are.
-    for (service, (label, value)) in input.shared.service_labels() {
+    let shared_labels = input.shared.service_labels().into_iter();
+    for (service, (label, value)) in
+        shared_labels.chain(super::located_volumes::service_labels(input.located))
+    {
         services
             .entry(service)
             .or_insert_with(|| empty_generated_service(None, &labels))
@@ -233,6 +238,22 @@ pub(super) fn generated_overlay(
                 ),
                 driver: Some("local"),
                 driver_opts: volume.engine.driver_opts.clone(),
+            },
+        );
+    }
+    for volume in input.located {
+        development.volumes.insert(
+            volume.volume.clone(),
+            GeneratedVolume {
+                name: volume.engine_volume.clone(),
+                labels: super::located_volumes::volume_labels(
+                    input.document,
+                    input.environment,
+                    input.stack,
+                    volume,
+                ),
+                driver: Some("local"),
+                driver_opts: volume.driver_opts(),
             },
         );
     }

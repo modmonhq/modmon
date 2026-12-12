@@ -303,7 +303,9 @@ impl ProcessRunner for SimulatedKernel {
                 None => fails("wg: Key is not the correct length or format"),
             },
             ("wg", ["show", name, field]) => state.show(name, field),
-            ("wg", ["set", name, words @ ..]) => state.set(name, words, stdin.as_deref().map(String::as_str)),
+            ("wg", ["set", name, words @ ..]) => {
+                state.set(name, words, stdin.as_deref().map(String::as_str))
+            }
             other => fails(&format!("unexpected command {other:?}")),
         })
     }
