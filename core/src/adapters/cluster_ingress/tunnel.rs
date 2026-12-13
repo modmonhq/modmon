@@ -332,7 +332,16 @@ impl IngressKeeper {
 }
 
 fn safe_reason(line: &str, token: &str) -> String {
-    line.replace(token, "[redacted]")
+    use base64::Engine as _;
+    let mut reason = line.replace(token, "[redacted]");
+    // A connector can print the secret field of the decoded token too.
+    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(token)
+        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        && let Some(secret) = value["s"].as_str().filter(|s| !s.is_empty())
+    {
+        reason = reason.replace(secret, "[redacted]");
+    }
+    reason
         .chars()
         .filter(|c| !c.is_control())
         .take(256)
