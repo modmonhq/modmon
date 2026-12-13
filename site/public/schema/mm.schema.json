@@ -385,6 +385,13 @@
             "null"
           ]
         },
+        "replicas": {
+          "description": "The number of connectors on each ingress node, one by default.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 25,
+          "minimum": 1
+        },
         "token": {
           "description": "The secret that holds the tunnel's token, as\n`cloudflared tunnel token <name>` prints it.",
           "type": [
