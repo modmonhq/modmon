@@ -26,11 +26,8 @@ pub(super) fn validate_environment_ingress(
             .as_deref()
             .unwrap_or(&document.config.target);
         if let Some(replicas) = ingress.tunnel_replicas()
-            && let Some(nodes) = document
-                .config
-                .targets
-                .get(target)
-                .and_then(|target| target.ingress_nodes().ok())
+            && let Some(config) = document.config.targets.get(target)
+            && let Ok(nodes) = config.ingress_nodes()
             && let Err(problem) =
                 crate::domain::cluster_ingress::validate_tunnel_replicas(replicas, nodes.len())
         {
