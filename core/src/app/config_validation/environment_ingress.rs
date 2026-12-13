@@ -21,7 +21,10 @@ pub(super) fn validate_environment_ingress(
         let Some((token, image)) = ingress.tunnel() else {
             continue;
         };
-        let target = document.config.target_of(name);
+        let target = environment
+            .target
+            .as_deref()
+            .unwrap_or(&document.config.target);
         if let Some(replicas) = ingress.tunnel_replicas()
             && let Some(nodes) = document
                 .config
