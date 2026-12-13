@@ -1710,6 +1710,7 @@ async fn the_ingress_keeper_starts_a_proxy_container_that_is_gone() -> TestResul
     // Compose succeeds and the proxy answers, but the connector exits.
     let mut tunnel = table.clone();
     tunnel.tunnel = Some(mm::domain::cluster_ingress::TableTunnel {
+        replicas: 1,
         token: "cloudflare.token".to_owned(),
         image: "cloudflare/cloudflared@sha256:abc".to_owned(),
         metrics_port: Some(7960),

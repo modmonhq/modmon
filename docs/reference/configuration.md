@@ -777,6 +777,7 @@ environments:
       type: cloudflared
       cloudflared:
         token: cloudflare.tunnel-token # a secret declared under secrets:
+        replicas: 2 # optional, defaults to one connector per ingress node
         image: docker.io/cloudflare/cloudflared@sha256:d9ff527dc19799e24d3689058161fb01e752a24be1823577bae54c9c2489275f # optional
 ```
 
@@ -784,7 +785,11 @@ environments:
 `mm secret set` command; `cloudflared:` without `type: cloudflared` fails too.
 A token that `secrets:` does not declare fails validation with
 `MM_TUNNEL_TOKEN_MISSING`, and so does a plan while the secret has no value on
-an ingress node. `cloudflared.image` replaces the connector's image; the
+an ingress node. `cloudflared.replicas` counts connectors per ingress node.
+For example, two replicas on three ingress nodes run six connectors. The
+total must not exceed 25 per tunnel. With multiple replicas `mmd` waits for
+each updated connector to connect before replacing the next one.
+`cloudflared.image` replaces the connector's image; the
 default is the cloudflared release mm pins by digest, shown above. Cloudflare
 ends TLS, so `tls:` with `type: cloudflared` fails validation
 (`MM_ENVIRONMENT_TLS_INVALID`). Local development ignores `type`, and a target

@@ -150,6 +150,8 @@ pub struct RemoteEnvironment {
     /// The oldest `mmd` that plans what the configuration asks for, and
     /// why: an older one would ignore a key it does not know.
     required_mmd: Option<(&'static str, String)>,
+    /// The checkout asks for more than one Cloudflare Tunnel connector per ingress node.
+    replicated_tunnel: bool,
     /// Every environment of the project, which tells this environment's
     /// networks from another's (`domain::cluster_network::environment_network`).
     /// Empty: a plan takes no network away.
@@ -177,6 +179,7 @@ impl RemoteEnvironment {
             compose_wait: std::time::Duration::ZERO,
             version_pin: None,
             required_mmd: None,
+            replicated_tunnel: false,
             environments: Vec::new(),
             template_defaults: std::collections::BTreeSet::new(),
         })

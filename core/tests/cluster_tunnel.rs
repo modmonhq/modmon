@@ -60,6 +60,7 @@ fn tunneled(port: Option<u16>, generation: u64) -> IngressTable {
         certificate: None,
         engine_network: Some("mm-0123-production-ingress".to_owned()),
         tunnel: Some(TableTunnel {
+            replicas: 1,
             token: "cloudflare.tunnel-token".to_owned(),
             image: "cloudflare/cloudflared@sha256:abc".to_owned(),
             metrics_port: port,
@@ -291,6 +292,14 @@ fn an_environment_comes_in_through_a_tunnel_only_with_a_token() -> TestResult {
         "target: live\ningress: {type: cloudflared, cloudflared: {token: t}, balance: spread}\n",
     )?)?;
     assert!(written.contains("type: cloudflared") && written.contains("balance: spread"));
+    assert!(
+        !written.contains("replicas:"),
+        "default plans stay compatible"
+    );
+    let scaled: EnvironmentConfig = serde_yaml_ng::from_str(
+        "target: live\ningress: {type: cloudflared, cloudflared: {token: t, replicas: 2}}\n",
+    )?;
+    assert!(serde_yaml_ng::to_string(&scaled)?.contains("replicas: 2"));
     Ok(())
 }
 
@@ -444,6 +453,7 @@ fn the_token_stays_in_its_file() -> TestResult {
         routes: table.routes.clone(),
         certificate: None,
         tunnel: Some(SealedTunnel {
+            replicas: 1,
             token: "cloudflare.tunnel-token".to_owned(),
             image: "cloudflare/cloudflared@sha256:abc".to_owned(),
             id: TUNNEL.to_owned(),
@@ -453,6 +463,7 @@ fn the_token_stays_in_its_file() -> TestResult {
     let node = NodeIngress {
         certificate: None,
         tunnel: Some(NodeTunnel {
+            replicas: 1,
             token: "cloudflare.tunnel-token".to_owned(),
             image: "cloudflare/cloudflared@sha256:abc".to_owned(),
             id: TUNNEL.to_owned(),
@@ -498,10 +509,28 @@ fn the_token_stays_in_its_file() -> TestResult {
 }
 
 #[test]
+fn doctor_reports_a_missing_replica_even_when_the_other_is_connected() {
+    let mut status = NodeStatus::pending("app-1".to_owned());
+    status.reachable = true;
+    status.tunnel = Some(TunnelStatus {
+        replicas: 2,
+        connected_replicas: Some(1),
+        token: "cloudflare.tunnel-token".to_owned(),
+        connections: Some(4),
+        public_ports: false,
+    });
+    let found = tunnel_diagnostics(&[status]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].code, "MM_TUNNEL_NOT_CONNECTED");
+}
+
+#[test]
 fn doctor_reports_a_connector_without_connections_and_open_public_ports() {
     let node = |name: &str, connections: Option<u32>, public_ports: bool| NodeStatus {
         reachable: true,
         tunnel: Some(TunnelStatus {
+            replicas: 1,
+            connected_replicas: None,
             token: "cloudflare.tunnel-token".to_owned(),
             connections,
             public_ports,

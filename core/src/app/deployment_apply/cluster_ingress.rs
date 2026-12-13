@@ -72,6 +72,7 @@ impl DeploymentService {
             tunnel: ingress.tunnel.as_ref().map(|tunnel| TableTunnel {
                 token: tunnel.token.clone(),
                 image: tunnel.image.clone(),
+                replicas: tunnel.replicas,
                 metrics_port: None,
                 generation: 0,
             }),

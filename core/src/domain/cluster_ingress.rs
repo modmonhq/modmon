@@ -29,6 +29,9 @@ pub use acme::{ForgottenCertificates, forget_hosts, provided_hosts};
 #[path = "cluster_ingress/render.rs"]
 mod render;
 pub use render::{ProxyNeeds, loaded_marker, loaded_path, proxy_compose, render_dynamic};
+#[path = "cluster_ingress/replicas.rs"]
+mod replicas;
+pub use replicas::{allocate_connector_ports, connector_ports, connector_replica_service};
 #[path = "cluster_ingress/rules.rs"]
 mod rules;
 #[path = "cluster_ingress/tunnel.rs"]
@@ -41,6 +44,10 @@ pub use tunnel::{
     DEFAULT_CLOUDFLARED_IMAGE, METRICS_PORTS, NodeTunnel, SealedTunnel, TUNNEL_PORT,
     TUNNELS_DIRECTORY, TableTunnel, TunnelStatus, connector_config, connector_service,
     metrics_port, token_tunnel, tunnel_diagnostics, tunnel_hosts,
+};
+pub use tunnel::{
+    default_tunnel_replicas, deserialize_tunnel_replicas, is_default_tunnel_replicas,
+    validate_tunnel_replicas,
 };
 
 /// The network of `mm.yaml` the proxy and every routed service share on a
@@ -240,6 +247,7 @@ impl SealedIngress {
         }
         if let Some(tunnel) = &self.tunnel {
             tunnel.validate()?;
+            validate_tunnel_replicas(tunnel.replicas, self.nodes.len())?;
         }
         Ok(())
     }

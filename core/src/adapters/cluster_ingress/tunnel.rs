@@ -11,7 +11,8 @@ use super::{IngressKeeper, IngressOptions, PROXY_CONTAINER};
 use crate::adapters::node_files::{directory, read_whole, remove, write_whole};
 use crate::domain::cluster_ingress::{
     CONNECTOR_CONFIG, CONNECTOR_TOKEN, IngressTable, TABLES_DIRECTORY, TUNNELS_DIRECTORY,
-    TunnelStatus, connector_config, connector_service, metrics_port,
+    TunnelStatus, allocate_connector_ports, connector_config, connector_ports,
+    connector_replica_service,
 };
 use crate::domain::error::MmError;
 
@@ -117,7 +118,7 @@ type Held = (Option<Vec<u8>>, Option<Vec<u8>>);
 
 impl IngressKeeper {
     pub(super) async fn connector_failure(&self, table: &str, container: &str) -> String {
-        let fallback = || format!("check {}", self.options.connector_log(table));
+        let fallback = || format!("check {}", self.options.connector_log(container));
         let Ok(Some(token)) = held_token(&self.options.root, table) else {
             return fallback();
         };
@@ -163,15 +164,17 @@ impl IngressKeeper {
         };
         let previous =
             previous.and_then(|bytes| serde_json::from_slice::<IngressTable>(bytes).ok());
-        let port = metrics_port(
+        let port = allocate_connector_ports(
             table,
             previous.as_ref(),
             &self.tables()?,
             self.options.metrics_ports.clone(),
+            tunnel.replicas,
         )
         .ok_or_else(|| MmError::State {
             message: format!(
-                "every loopback port from {} to {} holds another tunnel connector on this node",
+                "no block of {} loopback ports is available from {} to {} for this node's tunnel connectors",
+                tunnel.replicas,
                 self.options.metrics_ports.start(),
                 self.options.metrics_ports.end()
             ),
@@ -198,30 +201,55 @@ impl IngressKeeper {
         token: Option<&[u8]>,
         held: Held,
     ) -> Result<(), MmError> {
-        if let (Some(_), Some(token)) = (&routes.tunnel, token) {
-            write_connector_files(&self.options, table, routes, token)?;
+        let previous = held
+            .0
+            .as_deref()
+            .and_then(|bytes| serde_json::from_slice::<IngressTable>(bytes).ok());
+        let connected = async {
+            if let (Some(_), Some(token)) = (&routes.tunnel, token) {
+                write_connector_files(&self.options, table, routes, token)?;
+            }
+            self.apply_connectors(table, previous.as_ref(), routes)
+                .await
         }
-        let port = routes
-            .tunnel
-            .as_ref()
-            .and_then(|tunnel| tunnel.metrics_port);
-        let started = self.converge(None, false).await;
-        let connected = match (started, port) {
-            (Ok(()), Some(port)) => self.wait_connected(table, port).await,
-            (started, _) => started,
-        };
+        .await;
         if let Err(error) = connected {
             if routes.tunnel.is_some() {
-                self.put_back(table, held).await;
+                self.put_back(table, routes, held).await;
             }
             return Err(error);
         }
         remove_stale_tunnels(&self.options.root, &self.tables()?)
     }
 
+    async fn apply_connectors(
+        &self,
+        table: &str,
+        previous: Option<&IngressTable>,
+        routes: &IngressTable,
+    ) -> Result<(), MmError> {
+        let Some(tunnel) = &routes.tunnel else {
+            return self.converge(None, false).await;
+        };
+        let rolling = previous
+            .and_then(|old| old.tunnel.as_ref())
+            .is_some_and(|old| old.replicas > 1 || tunnel.replicas > 1);
+        if rolling {
+            self.roll_connectors(table, previous, routes).await?;
+        }
+        // Targeted updates have already written the Compose file. Reconcile
+        // the whole project only now, to remove any surplus replicas.
+        self.converge(None, rolling).await?;
+        futures_util::future::try_join_all(
+            connector_ports(tunnel).map(|(_, port)| self.wait_connected(table, port)),
+        )
+        .await?;
+        Ok(())
+    }
+
     /// Puts back the table and token the node held before a connector that
     /// did not connect, and the connectors they call for.
-    async fn put_back(&self, table: &str, (previous, token): Held) {
+    async fn put_back(&self, table: &str, failed: &IngressTable, (previous, token): Held) {
         let path = self
             .options
             .root
@@ -241,9 +269,10 @@ impl IngressKeeper {
             _ => Ok(()),
         });
         self.changed.notify_one();
-        let converged = match restored {
-            Ok(()) => self.converge(None, false).await,
-            Err(error) => Err(error),
+        let converged = match (restored, earlier.as_ref()) {
+            (Ok(()), Some(old)) => self.apply_connectors(table, Some(failed), old).await,
+            (Ok(()), None) => self.converge(None, false).await,
+            (Err(error), _) => Err(error),
         };
         if let Err(error) =
             converged.and_then(|()| remove_stale_tunnels(&self.options.root, &self.tables()?))
@@ -261,14 +290,20 @@ impl IngressKeeper {
                 return Ok(());
             }
             if tokio::time::Instant::now() >= deadline {
-                let container = format!("mm-ingress-{}-1", connector_service(table));
+                let index = self
+                    .tables()?
+                    .into_iter()
+                    .find(|(name, _)| name == table)
+                    .and_then(|(_, routes)| routes.tunnel?.metrics_port)
+                    .map_or(0, |first| port.saturating_sub(first));
+                let container = format!("mm-ingress-{}-1", connector_replica_service(table, index));
                 let reason = self.connector_failure(table, &container).await;
                 return Err(MmError::Remote {
                     code: "MM_TUNNEL_NOT_CONNECTED",
                     message: format!(
                         "the Cloudflare Tunnel connector of this node holds no connection to Cloudflare after {} s ({reason}); this node went back to the routes and connector it ran before. {} on the node says why; store a token Cloudflare refuses again with `mm secret set` and deploy again",
                         self.options.ready_patience.as_secs(),
-                        self.options.connector_log(table)
+                        self.options.connector_log(&container)
                     ),
                 });
             }
@@ -282,11 +317,15 @@ impl IngressKeeper {
         let tables = self.tables().ok()?;
         let (_, routes) = tables.iter().find(|(name, _)| name == table)?;
         let tunnel = routes.tunnel.as_ref()?;
-        let connections = match tunnel.metrics_port {
-            Some(port) => ready_connections(port).await,
-            None => None,
-        };
+        let counts = futures_util::future::join_all(
+            connector_ports(tunnel).map(|(_, port)| ready_connections(port)),
+        )
+        .await;
+        let connections = counts.iter().flatten().copied().reduce(u32::saturating_add);
+        let connected = counts.iter().flatten().filter(|n| **n > 0).count();
         Some(TunnelStatus {
+            replicas: tunnel.replicas,
+            connected_replicas: (tunnel.replicas > 1).then_some(u16::try_from(connected).ok()?),
             token: tunnel.token.clone(),
             connections,
             public_ports: self.publishes_publicly().await,
@@ -392,11 +431,10 @@ impl IngressOptions {
     }
 
     /// Where a connector's own words are, for an error message.
-    fn connector_log(&self, table: &str) -> String {
+    fn connector_log(&self, container: &str) -> String {
         format!(
-            "`{} logs mm-ingress-{}-1`",
+            "`{} logs {container}`",
             crate::adapters::node_files::engine_program(self.engine),
-            connector_service(table)
         )
     }
 }

@@ -5,11 +5,23 @@
 use std::collections::BTreeMap;
 
 use super::RemoteEnvironment;
-use crate::domain::cluster_ingress::{INGRESS_NETWORK, IngressRoute, SealedIngress, SealedTunnel};
+use crate::domain::cluster_ingress::{
+    INGRESS_NETWORK, IngressRoute, SealedIngress, SealedTunnel, is_default_tunnel_replicas,
+    validate_tunnel_replicas,
+};
 use crate::domain::error::MmError;
 use crate::domain::remote::NodeDeploymentPlan;
 
+/// Older daemons parse tunnel config but ignore the replica count.
+const TUNNEL_REPLICAS_MMD: &str = "0.2.4";
+
 impl RemoteEnvironment {
+    #[must_use]
+    pub fn with_tunnel_replicas(mut self, replicas: Option<u16>) -> Self {
+        self.replicated_tunnel = replicas.is_some_and(|count| !is_default_tunnel_replicas(&count));
+        self
+    }
+
     /// The routes of every node's plan and the nodes that serve them. `None`
     /// for one host, and when the plan leaves nodes out: the routes of a
     /// node that does not plan are not known, so every ingress keeps what
@@ -22,6 +34,7 @@ impl RemoteEnvironment {
         if !self.is_cluster() {
             return refuse_route_rules(nodes).map(|()| None);
         }
+        self.check_tunnel_replica_hosts(nodes)?;
         if !skipped.is_empty() {
             return Ok(None);
         }
@@ -78,6 +91,10 @@ impl RemoteEnvironment {
                 ),
             });
         }
+        if let Some(tunnel) = &tunnel {
+            validate_tunnel_replicas(tunnel.replicas, serving.len())
+                .map_err(|message| MmError::Environment { message })?;
+        }
         Ok(Some(SealedIngress {
             nodes: serving,
             network: crate::domain::cluster_network::network_key(
@@ -89,6 +106,47 @@ impl RemoteEnvironment {
             certificate,
             tunnel,
         }))
+    }
+
+    /// All hosts in the seal must be able to read it, including hosts
+    /// that do not serve ingress. A new host's actual plan can also show
+    /// that the commit being deployed needs replicas when the client
+    /// checkout does not set them.
+    fn check_tunnel_replica_hosts(&self, nodes: &[NodeDeploymentPlan]) -> Result<(), MmError> {
+        let requires_replicas = self.replicated_tunnel
+            || nodes
+                .iter()
+                .filter_map(|node| {
+                    node.plan
+                        .plan
+                        .as_ref()?
+                        .node
+                        .as_ref()?
+                        .ingress
+                        .as_ref()?
+                        .tunnel
+                        .as_ref()
+                })
+                .any(|tunnel| !is_default_tunnel_replicas(&tunnel.replicas));
+        if !requires_replicas {
+            return Ok(());
+        }
+        for node in nodes {
+            let version = &node.plan.binding.daemon_version;
+            if version != TUNNEL_REPLICAS_MMD
+                && crate::domain::version_pin::newer(version, TUNNEL_REPLICAS_MMD)
+                    != Some(std::cmp::Ordering::Greater)
+            {
+                let name = node.node.as_deref().unwrap_or(&self.target);
+                return Err(MmError::Remote {
+                    code: crate::domain::remote::UPGRADE_REQUIRED_CODE,
+                    message: format!(
+                        "node '{name}' runs mmd {version}; ingress.cloudflared.replicas requires mmd {TUNNEL_REPLICAS_MMD} or later. Upgrade the host with `mm target setup plan --upgrade` and apply that plan with --upgrade"
+                    ),
+                });
+            }
+        }
+        Ok(())
     }
 }
 
@@ -103,6 +161,7 @@ fn seal_tunnel(
         token: held.token.clone(),
         image: held.image.clone(),
         id: held.id.clone(),
+        replicas: held.replicas,
         open_ports: BTreeMap::new(),
     });
     if tunnel.id != held.id {
@@ -110,6 +169,14 @@ fn seal_tunnel(
             message: format!(
                 "the nodes hold tokens of different tunnels in secret {}: {} on node '{node}', {} on another; store the same token on every node with `mm secret set {} --stdin` and plan again",
                 held.token, held.id, tunnel.id, held.token
+            ),
+        });
+    }
+    if tunnel.replicas != held.replicas {
+        return Err(MmError::Environment {
+            message: format!(
+                "the nodes planned different ingress.cloudflared.replicas: {} on node '{node}', {} on another; upgrade the hosts if needed and plan again",
+                held.replicas, tunnel.replicas
             ),
         });
     }

@@ -118,7 +118,7 @@ impl DeploymentManager {
     pub(super) async fn node_tunnel(
         &self,
         selection: &WorkspaceSelection,
-        (token, image): (String, String),
+        (token, image, replicas): (String, String, u16),
     ) -> Result<crate::domain::cluster_ingress::NodeTunnel, MmError> {
         let held = self.environments.tunnel_token(selection, &token).await?;
         let open_ports_for = match &self.ingress {
@@ -129,6 +129,7 @@ impl DeploymentManager {
             token,
             image,
             id: held.tunnel,
+            replicas,
             open_ports_for,
         })
     }

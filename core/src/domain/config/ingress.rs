@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::domain::cluster_ingress::{Balance, DEFAULT_CLOUDFLARED_IMAGE};
+use crate::domain::cluster_ingress::{
+    Balance, DEFAULT_CLOUDFLARED_IMAGE, default_tunnel_replicas, deserialize_tunnel_replicas,
+    is_default_tunnel_replicas,
+};
 
 /// How an environment's ingress takes requests on a cluster target. In
 /// YAML: `balance`, `type`, `cloudflared`, and `headers`.
@@ -37,6 +40,15 @@ impl EnvironmentIngressConfig {
             )
         })
     }
+
+    /// The connector count on each ingress node when this environment uses a tunnel.
+    #[must_use]
+    pub fn tunnel_replicas(&self) -> Option<u16> {
+        self.cloudflared
+            .as_ref()
+            .filter(|_| self.kind == IngressType::Cloudflared)
+            .map(|cloudflared| cloudflared.replicas)
+    }
 }
 
 /// Where an environment's requests come in on a cluster target.
@@ -60,7 +72,7 @@ impl IngressType {
 }
 
 /// The Cloudflare Tunnel of an environment with `type: cloudflared`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 #[schemars(deny_unknown_fields)]
 pub struct CloudflaredConfig {
@@ -72,6 +84,24 @@ pub struct CloudflaredConfig {
     /// pins by digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// The number of connectors on each ingress node, one by default.
+    #[serde(
+        default = "default_tunnel_replicas",
+        skip_serializing_if = "is_default_tunnel_replicas",
+        deserialize_with = "deserialize_tunnel_replicas"
+    )]
+    #[schemars(range(min = 1, max = 25))]
+    pub replicas: u16,
+}
+
+impl Default for CloudflaredConfig {
+    fn default() -> Self {
+        Self {
+            token: None,
+            image: None,
+            replicas: default_tunnel_replicas(),
+        }
+    }
 }
 
 /// The YAML shape of [`EnvironmentIngressConfig`].

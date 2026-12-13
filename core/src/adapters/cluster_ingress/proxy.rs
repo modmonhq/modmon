@@ -97,7 +97,10 @@ impl IngressKeeper {
 
     /// The directories and files the proxy mounts, made before it starts,
     /// and its Compose file; says whether that file changed.
-    fn prepare(&self, serving: &[(&str, &IngressTable)]) -> Result<(String, bool), MmError> {
+    pub(super) fn prepare(
+        &self,
+        serving: &[(&str, &IngressTable)],
+    ) -> Result<(String, bool), MmError> {
         let root = &self.options.root;
         directory(root, 0o755)?;
         directory(&root.join(TABLES_DIRECTORY), 0o700)?;

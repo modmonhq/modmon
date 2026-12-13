@@ -15,6 +15,40 @@ use crate::domain::diagnostic::Diagnostic;
 /// (`tunnel run --token-file`).
 pub const DEFAULT_CLOUDFLARED_IMAGE: &str = "docker.io/cloudflare/cloudflared@sha256:d9ff527dc19799e24d3689058161fb01e752a24be1823577bae54c9c2489275f";
 
+/// Cloudflare's total connector replica limit for one tunnel.
+pub const MAX_TUNNEL_REPLICAS: u16 = 25;
+
+pub const fn default_tunnel_replicas() -> u16 {
+    1
+}
+
+pub const fn is_default_tunnel_replicas(replicas: &u16) -> bool {
+    *replicas == default_tunnel_replicas()
+}
+
+pub fn deserialize_tunnel_replicas<'de, D>(deserializer: D) -> Result<u16, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let replicas = u16::deserialize(deserializer)?;
+    validate_tunnel_replicas(replicas, 1).map_err(serde::de::Error::custom)?;
+    Ok(replicas)
+}
+
+pub fn validate_tunnel_replicas(replicas: u16, ingress_nodes: usize) -> Result<(), String> {
+    if !(1..=MAX_TUNNEL_REPLICAS).contains(&replicas) {
+        return Err(format!(
+            "ingress.cloudflared.replicas must be between 1 and {MAX_TUNNEL_REPLICAS} per ingress node"
+        ));
+    }
+    if ingress_nodes > usize::from(MAX_TUNNEL_REPLICAS / replicas) {
+        return Err(format!(
+            "ingress.cloudflared.replicas sets {replicas} per node across {ingress_nodes} ingress nodes; Cloudflare allows at most {MAX_TUNNEL_REPLICAS} replicas per tunnel"
+        ));
+    }
+    Ok(())
+}
+
 /// The port on the node's loopback address where the proxy takes the
 /// requests of every tunnel.
 pub const TUNNEL_PORT: u16 = 7955;
@@ -43,6 +77,14 @@ pub struct SealedTunnel {
     pub image: String,
     /// The tunnel the token belongs to.
     pub id: String,
+    /// The number of connectors on each ingress node.
+    #[serde(
+        default = "default_tunnel_replicas",
+        skip_serializing_if = "is_default_tunnel_replicas",
+        deserialize_with = "deserialize_tunnel_replicas"
+    )]
+    #[schemars(range(min = 1, max = 25))]
+    pub replicas: u16,
     /// The nodes that keep ports 80 and 443 open for other environments
     /// they serve, with those environments.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -57,6 +99,14 @@ pub struct NodeTunnel {
     pub image: String,
     /// The tunnel the token this node holds belongs to.
     pub id: String,
+    /// The number of connectors this node plans to run.
+    #[serde(
+        default = "default_tunnel_replicas",
+        skip_serializing_if = "is_default_tunnel_replicas",
+        deserialize_with = "deserialize_tunnel_replicas"
+    )]
+    #[schemars(range(min = 1, max = 25))]
+    pub replicas: u16,
     /// The other environments on the node that keep ports 80 and 443 open.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open_ports_for: Vec<String>,
@@ -94,8 +144,15 @@ impl SealedTunnel {
 pub struct TableTunnel {
     pub token: String,
     pub image: String,
-    /// The connector's metrics port on the loopback address, given out by
-    /// the node when it first serves the tunnel.
+    /// The number of connectors this node runs.
+    #[serde(
+        default = "default_tunnel_replicas",
+        skip_serializing_if = "is_default_tunnel_replicas",
+        deserialize_with = "deserialize_tunnel_replicas"
+    )]
+    pub replicas: u16,
+    /// The first connector's metrics port on the loopback address. Other
+    /// replicas use the consecutive ports after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metrics_port: Option<u16>,
     /// Counts the tokens the node was given; a new one restarts the
@@ -110,8 +167,16 @@ pub struct TableTunnel {
 pub struct TunnelStatus {
     /// The secret that holds the tunnel's token.
     pub token: String,
-    /// The connections the connector holds to Cloudflare; `None` when it
-    /// does not answer.
+    /// The number of connectors expected on this node.
+    #[serde(
+        default = "default_tunnel_replicas",
+        skip_serializing_if = "is_default_tunnel_replicas"
+    )]
+    pub replicas: u16,
+    /// How many connectors have a connection to Cloudflare, when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connected_replicas: Option<u16>,
+    /// The total connections to Cloudflare; `None` when no connector answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connections: Option<u32>,
     /// Whether the node's proxy has ports 80 or 443 open on its public
@@ -175,18 +240,7 @@ pub fn metrics_port(
     tables: &[(String, IngressTable)],
     ports: RangeInclusive<u16>,
 ) -> Option<u16> {
-    if let Some(port) = previous
-        .and_then(|previous| previous.tunnel.as_ref())
-        .and_then(|tunnel| tunnel.metrics_port)
-    {
-        return Some(port);
-    }
-    let taken = tables
-        .iter()
-        .filter(|(name, _)| name != table)
-        .filter_map(|(_, other)| other.tunnel.as_ref()?.metrics_port)
-        .collect::<BTreeSet<_>>();
-    ports.into_iter().find(|port| !taken.contains(port))
+    super::allocate_connector_ports(table, previous, tables, ports, 1)
 }
 
 /// The tunnel a token belongs to: a Cloudflare Tunnel token is base64 of a
@@ -222,20 +276,25 @@ pub fn tunnel_diagnostics(nodes: &[crate::domain::workspace::NodeStatus]) -> Vec
         let Some(tunnel) = &node.tunnel else {
             continue;
         };
-        if tunnel.connections.unwrap_or_default() == 0 {
+        let problem = match tunnel.connected_replicas {
+            Some(connected) if connected < tunnel.replicas => Some(format!(
+                "{connected} of {} Cloudflare Tunnel connectors on node '{}' are connected to Cloudflare",
+                tunnel.replicas, node.name
+            )),
+            None if tunnel.connections.unwrap_or_default() == 0 => Some(format!(
+                "the Cloudflare Tunnel connector on node '{}' holds no connection to Cloudflare{}",
+                node.name,
+                if tunnel.connections.is_none() {
+                    " and does not answer"
+                } else {
+                    ""
+                }
+            )),
+            _ => None,
+        };
+        if let Some(problem) = problem {
             found.push(
-                Diagnostic::error(
-                    "MM_TUNNEL_NOT_CONNECTED",
-                    format!(
-                        "the Cloudflare Tunnel connector on node '{}' holds no connection to Cloudflare{}",
-                        node.name,
-                        if tunnel.connections.is_none() {
-                            " and does not answer"
-                        } else {
-                            ""
-                        }
-                    ),
-                )
+                Diagnostic::error("MM_TUNNEL_NOT_CONNECTED", problem)
                 .with_help(format!(
                     "`docker logs` or `podman logs` of the connector's container (mm-ingress-tunnel-…) on '{}' says why; a token that Cloudflare refuses is stored again with `mm secret set {} --stdin`, and the next deployment restarts the connector",
                     node.name, tunnel.token
@@ -258,4 +317,38 @@ pub fn tunnel_diagnostics(nodes: &[crate::domain::workspace::NodeStatus]) -> Vec
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn single_connector_keeps_the_old_plan_shape() -> Result<(), serde_json::Error> {
+        let legacy = json!({"token": "secret", "image": "cloudflared", "id": "tunnel"});
+        let node: NodeTunnel = serde_json::from_value(legacy.clone())?;
+        let sealed: SealedTunnel = serde_json::from_value(legacy.clone())?;
+        assert_eq!(node.replicas, 1);
+        assert_eq!(sealed.replicas, 1);
+        assert_eq!(serde_json::to_value(node)?, legacy);
+        assert_eq!(serde_json::to_value(sealed)?, legacy);
+
+        let replicated =
+            json!({"token": "secret", "image": "cloudflared", "id": "tunnel", "replicas": 2});
+        let sealed: SealedTunnel = serde_json::from_value(replicated.clone())?;
+        assert_eq!(sealed.replicas, 2);
+        assert_eq!(serde_json::to_value(sealed)?, replicated);
+        Ok(())
+    }
+
+    #[test]
+    fn tunnel_replica_limit_counts_all_ingress_nodes() {
+        assert!(validate_tunnel_replicas(0, 1).is_err());
+        assert!(validate_tunnel_replicas(26, 1).is_err());
+        assert!(validate_tunnel_replicas(5, 5).is_ok());
+        assert!(validate_tunnel_replicas(5, 6).is_err());
+        assert!(validate_tunnel_replicas(1, 26).is_err());
+    }
 }

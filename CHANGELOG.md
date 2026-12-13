@@ -8,7 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.2.4] - 2026-12-12
 
-Remote protocol: 1. No protocol change.
+Remote protocol: 1. Upgrade the nodes to 0.2.4 before configuring multiple
+Cloudflare Tunnel connectors per node.
+
+### Added
+
+- `ingress.cloudflared.replicas` sets the number of tunnel connectors per
+  ingress node. It defaults to one. With two or more, connector updates roll
+  one replica at a time and wait for the replacement to connect.
 
 ### Fixed
 

@@ -2743,10 +2743,12 @@ takes no new connections; requests already in flight finish first, for up to
 #### Cloudflare Tunnel
 
 An environment whose hosts keep every port closed takes its routes through a
-Cloudflare Tunnel instead: `ingress.type: cloudflared` runs a connector next
+Cloudflare Tunnel instead: `ingress.type: cloudflared` runs connectors next
 to the proxy on every ingress node, writes the connector's configuration from
 the routes, and closes ports 80 and 443 while no other environment on the node
 uses them. Routes, `headers`, `allow`, `balance`, and draining work as above.
+`cloudflared.replicas` defaults to one per ingress node. Set it to two to
+keep a connector available on each node during rolling updates.
 See [Serve a cluster through Cloudflare Tunnel](./how-to/cloudflare-tunnel.md).
 
 ```yaml
@@ -2756,7 +2758,7 @@ environments:
     domains: { shop: shop.example.com }
     ingress:
       type: cloudflared
-      cloudflared: { token: cloudflare.tunnel-token }
+      cloudflared: { token: cloudflare.tunnel-token, replicas: 2 }
 ```
 
 #### Take a container out without dropping a request
