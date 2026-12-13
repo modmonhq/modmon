@@ -132,6 +132,13 @@ pub(super) fn with_project_files(
             environment,
         ))
         .requiring_mmd(located_volumes(document, environment))
+        .with_tunnel_replicas(
+            document
+                .config
+                .environments
+                .get(environment)
+                .and_then(|config| config.ingress.as_ref()?.tunnel_replicas()),
+        )
         .with_template_defaults(crate::app::template_defaulted_secrets(
             document,
             environment,

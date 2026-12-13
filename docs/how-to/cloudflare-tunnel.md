@@ -5,8 +5,8 @@ description: Take a cluster's HTTP and HTTPS routes through a Cloudflare Tunnel,
 
 With `ingress.type: cloudflared` an environment's routes come in through a
 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
-instead of ports 80 and 443. Every ingress node of the cluster runs a
-connector (`cloudflared`) next to its ingress proxy. The connectors dial out
+instead of ports 80 and 443. Every ingress node of the cluster runs one or
+more connectors (`cloudflared`) next to its ingress proxy. The connectors dial out
 to Cloudflare, Cloudflare spreads the requests over them, and each connector
 hands its requests to the proxy on its own node. The proxy routes them as
 with public ingress: the plan reviews the routes, requests go to healthy
@@ -131,8 +131,8 @@ mm -e production service status
 mm -e production doctor
 ```
 
-Under the services, the status says how many connections each node's
-connector holds to Cloudflare; a working connector holds four:
+Under the services, the status shows each node's connection count.
+With the default of one connector per node, a typical result is:
 
 ```text
   node app-1: the tunnel connector holds 4 connections to Cloudflare
@@ -142,6 +142,11 @@ connector holds to Cloudflare; a working connector holds four:
 
 `mm doctor` reports `MM_TUNNEL_NOT_CONNECTED` for a connector that holds none
 or does not answer, and names its log.
+If the connector exits on startup, check `journalctl -u mmd -b` for
+`MM_TUNNEL_NOT_CONNECTED` and the last connector log line. The keeper
+checks ownership before starting the connector and on each repair pass.
+It restores the directory to mode `0700` and `config.yaml` and `token`
+to `0400`, all owned by `65532:65532`, without replacing the token.
 
 From a machine outside the cluster, check that the nodes take no web
 traffic. Each command fails to connect:
@@ -154,13 +159,42 @@ curl --max-time 5 --insecure https://203.0.113.11/
 Once every environment on the nodes uses the tunnel, close ports 80 and 443
 in the provider's firewall too.
 
+## Scale the connectors
+
+Set `replicas` under the environment's `ingress.cloudflared` in `mm.yaml`.
+This counts **connector processes per ingress node**, not connections to
+Cloudflare. With three ingress nodes this configuration runs six connectors:
+
+```yaml
+environments:
+  production:
+    ingress:
+      type: cloudflared
+      cloudflared:
+        token: cloudflare.tunnel-token
+        replicas: 2
+```
+
+Upgrade the nodes to `mmd` 0.2.4 or later first. Commit the change, run
+`mm -e production deploy plan`, then apply the reviewed plan. Check
+`mm -e production service status` and `mm -e production doctor`. Reduce
+`replicas` to scale down. The default is one. Allow for Cloudflare's limit
+of 25 connectors per tunnel across all nodes.
+
+For uninterrupted service during connector updates, run at least two
+healthy replicas per node. `mmd` updates one at a time and waits for the
+replacement to connect before moving to the next. Each has its own
+loopback readiness port. The retiring process has 25 seconds to finish
+requests. Longer requests and persistent connections may need to reconnect.
+A single connector on a single node cannot cover its own restart.
+
 ## What runs on each ingress node
 
 - The ingress proxy, without ports 80 and 443 while no environment on the
   node uses `type: public`. It takes the tunnel's requests on
   `127.0.0.1:7955`.
-- One connector per environment, in the proxy's Compose project
-  (`mm-ingress`), in the node's network namespace. It runs as user 65532 with
+- The environment's connectors in the proxy's Compose project
+  (`mm-ingress`), in the node's network namespace. Each runs as user 65532 with
   a read-only root, no capabilities, and no new privileges, reaches the proxy
   on `127.0.0.1:7955`, and answers its readiness on a port of `127.0.0.1`
   from 7960. Its configuration and token are under

@@ -36,17 +36,11 @@ onBeforeUnmount(() => {
     <div class="site-container hero__intro">
       <div class="hero__copy">
         <h1 class="display display--xl">
-          <span class="ink-metal">Turn a list of servers</span><br />
-          <span class="ink-metal">into </span><span class="ink-tone">one cluster.</span>
+          <span class="ink-metal">From local to </span><span class="ink-tone">prod</span>
         </h1>
         <p class="lede">
-          <code class="hero__mm">mm</code> is a Docker Swarm replacement that runs your Compose project across
-          every host you list.
-          <span class="hero__more">
-            The nodes get an encrypted private network, service names that resolve on all of them, rolling
-            deploys that roll back, HTTPS routes and autoscaling, shared volumes, and one merged log. Coding
-            agents operate it within limits you set.
-          </span>
+          <code class="hero__mm">mm</code> is a container-based toolset that makes it easy to replicate
+          environments across local and live, while connecting everything together seamlessly via GitOps.
         </p>
         <div class="hero__actions">
           <MmButton :as="NuxtLink" to="/docs/how-to/cluster" variant="primary" size="lg">
@@ -365,7 +359,6 @@ onBeforeUnmount(() => {
 
 @media (max-width: 760px) {
   /* Keep the terminal near the top on phones: one sentence above it, the node list below. */
-  .hero__more,
   .hero__config--beside,
   .hero__window :deep(.mm-window__title) {
     display: none;

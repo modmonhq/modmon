@@ -6,10 +6,23 @@ use std::time::{Duration, Instant};
 use super::{IngressKeeper, PROXY_CONTAINER, Written};
 use crate::adapters::node_files::engine_program;
 use crate::domain::cluster_ingress::{
-    COMPOSE_FILE, IngressTable, PROXY_PROJECT, connector_service,
+    COMPOSE_FILE, IngressTable, PROXY_PROJECT, connector_ports, connector_replica_service,
 };
 use crate::domain::discovery::PROXY_DOWN_CHARS;
 use crate::domain::error::MmError;
+
+fn connectors(tables: &[(String, IngressTable)]) -> impl Iterator<Item = (&str, String)> {
+    tables.iter().flat_map(|(name, routes)| {
+        routes
+            .tunnel
+            .iter()
+            .flat_map(connector_ports)
+            .map(move |(index, _)| {
+                let service = connector_replica_service(name, index);
+                (name.as_str(), format!("{PROXY_PROJECT}-{service}-1"))
+            })
+    })
+}
 
 /// When the keeper last looked at the containers, and what it found.
 #[derive(Default)]
@@ -34,6 +47,10 @@ impl IngressKeeper {
         written: &mut Written,
         looks: &mut Looks,
     ) -> Result<(), MmError> {
+        // A publish waits on refresh, which runs after this check.
+        let Ok(_turn) = self.compose.try_lock() else {
+            return Ok(());
+        };
         let due = looks
             .looked
             .is_none_or(|at| at.elapsed() >= self.options.look_every)
@@ -64,6 +81,18 @@ impl IngressKeeper {
                 return None;
             }
         };
+        // A running connector can hide wrong ownership until its next
+        // restart. Repair the existing files even when Compose is idle.
+        for (name, table) in &tables {
+            if table
+                .tunnel
+                .as_ref()
+                .is_some_and(|t| t.metrics_port.is_some())
+                && let Err(error) = self.options.ensure_connector_access(name)
+            {
+                return Some(format!("MM_TUNNEL_NOT_CONNECTED: {error}"));
+            }
+        }
         let stopped = match self.stopped(&tables).await {
             Ok(stopped) if !stopped.is_empty() => stopped,
             Ok(_) => return None,
@@ -72,10 +101,29 @@ impl IngressKeeper {
                 return None;
             }
         };
+        for (name, container) in connectors(&tables) {
+            if stopped.contains(&container) {
+                let reason = self.connector_failure(name, &container).await;
+                tracing::warn!(code = "MM_TUNNEL_NOT_CONNECTED", %container, %reason, "tunnel connector is down");
+            }
+        }
         tracing::warn!(containers = ?stopped, "the ingress proxy's containers do not run; the node starts them again");
         written.input = None;
         match self.converge(None, true).await {
             Ok(()) => {
+                if stopped.iter().any(|name| name != PROXY_CONTAINER) {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    let remaining = match self.stopped(&tables).await {
+                        Ok(remaining) => remaining,
+                        Err(error) => return Some(self.down(&stopped, &error)),
+                    };
+                    for (name, container) in connectors(&tables) {
+                        if remaining.contains(&container) {
+                            let reason = self.connector_failure(name, &container).await;
+                            return Some(format!("MM_TUNNEL_NOT_CONNECTED: {container}: {reason}"));
+                        }
+                    }
+                }
                 tracing::info!("the ingress proxy's containers run again");
                 None
             }
@@ -87,17 +135,7 @@ impl IngressKeeper {
     /// that are gone or do not run.
     async fn stopped(&self, tables: &[(String, IngressTable)]) -> Result<Vec<String>, MmError> {
         let mut wanted = vec![PROXY_CONTAINER.to_owned()];
-        wanted.extend(
-            tables
-                .iter()
-                .filter(|(_, table)| {
-                    table
-                        .tunnel
-                        .as_ref()
-                        .is_some_and(|tunnel| tunnel.metrics_port.is_some())
-                })
-                .map(|(name, _)| format!("{PROXY_PROJECT}-{}-1", connector_service(name))),
-        );
+        wanted.extend(connectors(tables).map(|(_, name)| name));
         let mut args = vec![
             "inspect",
             "--type",

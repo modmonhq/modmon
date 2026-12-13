@@ -529,20 +529,31 @@ fn tunnel_lines(
 ) -> Vec<String> {
     let one = ingress.nodes.len() == 1;
     let hosts = crate::domain::cluster_ingress::tunnel_hosts(&ingress.routes).join(", ");
+    let (run, open, send) = if one {
+        ("runs", "opens", "sends")
+    } else {
+        ("run", "open", "send")
+    };
+    let connectors = match (tunnel.replicas, one) {
+        (1, true) => "a connector".to_owned(),
+        (1, false) => "a connector each".to_owned(),
+        (replicas, true) => format!("{replicas} connectors"),
+        (replicas, false) => format!("{replicas} connectors each"),
+    };
     let mut lines = vec![format!(
-        "  ingress: Cloudflare Tunnel {}, token in secret {}; {} {}, open no port, and send each request to a healthy container {reach}",
+        "  ingress: Cloudflare Tunnel {}, token in secret {}; {} {run} {connectors}, {open} no port, and {send} each request to a healthy container {reach}",
         tunnel.id,
         tunnel.token,
         ingress.nodes.join(", "),
-        if one {
-            "runs a connector"
-        } else {
-            "run a connector each"
-        },
     )];
+    let forwarding = if tunnel.replicas == 1 {
+        "the connector sends"
+    } else {
+        "each connector sends"
+    };
     for node in &ingress.nodes {
         let mut line = format!(
-            "    {node}: the connector sends {hosts} to this node's proxy and answers 404 to any other host"
+            "    {node}: {forwarding} {hosts} to this node's proxy and answers 404 to any other host"
         );
         if let Some(open) = tunnel.open_ports.get(node) {
             line.push_str(&format!(

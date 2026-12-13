@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-12
+
+Remote protocol: 1. Upgrade the nodes to 0.2.4 before configuring multiple
+Cloudflare Tunnel connectors per node.
+
+### Added
+
+- `ingress.cloudflared.replicas` sets the number of tunnel connectors per
+  ingress node. It defaults to one. With two or more, connector updates roll
+  one replica at a time and wait for the replacement to connect.
+
+### Fixed
+
+- On cluster nodes, the mesh now starts before Podman's boot restart service.
+  During the first ten minutes after boot, `mmd` retries failed starts of
+  deployed services that the engine left behind. Upgrade the hosts with
+  `mm target setup plan --upgrade` and apply the reviewed plan to install
+  the daemon and boot units, including the WireGuard fix from 0.2.3 (#152).
+- `mmd` restores the Cloudflare Tunnel connector's ownership and permissions
+  on its directory, config and token before starting it and during repairs.
+  A connector that exits at startup now reports `MM_TUNNEL_NOT_CONNECTED`
+  with its last log line when available (#153).
+
 ## [0.2.3] - 2026-12-12
 
 Remote protocol: 1. Additive: `mm` 0.2.3 works with hosts on earlier

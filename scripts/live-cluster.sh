@@ -104,8 +104,10 @@
 # ready, a request through any node's connector reaches its route, a route's
 # allowlist answers 404 to the rest, headers are set, a longer path goes
 # first, a websocket upgrades, the token is in its file only, status and
-# doctor report a stopped connector, and a connector that never connects
-# stops the rollout on its node (MM_LIVE_ONLY=tunnel runs only that). And
+# doctor report a stopped connector, a connector that never connects
+# stops the rollout on its node, and every node keeps serving through token
+# rotations with two connectors before scaling back to one
+# (MM_LIVE_ONLY=tunnel runs only that). And
 # the managed secret store: OpenBao members installed from a
 # pinned archive, initialised, unsealed by mmd after every node restarts,
 # read and written with one member down, out of every container's reach,
@@ -1957,8 +1959,8 @@ release_facts_stages() {
 # node's loopback address (the metrics port + 1000), sending each host of the
 # configuration where the configuration says. A request to the edge takes the
 # way a request through Cloudflare takes once it reaches the connector. The
-# token's `s` says how the stand-in behaves: `slow…` is ready after 8 s,
-# `never…` never.
+# token's `s` says how the stand-in behaves: `slow…` waits 8 s, `roll…`
+# waits 3 s, and `never…` never reports ready.
 TUNNEL_IMAGE=localhost/mm-live-cloudflared:stub
 TUNNEL_ID=6ff42ae2-765d-4adf-8112-31c55c1551ef
 TUNNEL_SHOP=shop.tunnel.test
@@ -1970,20 +1972,24 @@ tunnel_token() {
 }
 # secret_on base64-encodes the file it is given: the secret is the token.
 tunnel_secret() { base64 -d "$2" >"$2.json"; secret_on "$1" cloudflare.tunnel-token "$2.json"; }
-connector_of() { on "$1" engine ps -q --no-trunc --filter label=io.mm.component=cluster-tunnel | head -n 1; }
-# edge NODE PYTHON: runs PYTHON on the node, with `edge(method, host, path)`
-# sending one request to the stand-in's edge and returning (status, headers,
-# body).
+connectors_of() { on "$1" engine ps -q --no-trunc --filter label=io.mm.component=cluster-tunnel; }
+connector_of() { connectors_of "$1" | sed -n '1p'; }
+# edge NODE PYTHON [ARG...]: runs PYTHON on the node, with
+# `edge(method, host, path)` returning (status, headers, body).
 edge() {
-  on "$1" python3 -c "
-import http.client, json, glob
+  local node=$1 script=$2; shift 2
+  on "$node" python3 -c "
+import http.client
 port = 8960
-def edge(method, host, path):
-    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=20)
-    connection.request(method, path, headers={'Host': host})
-    response = connection.getresponse()
-    return response.status, dict(response.getheaders()), response.read().decode(errors='replace')
-$2"
+def edge(method, host, path, port=port, timeout=20):
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=timeout)
+    try:
+        connection.request(method, path, headers={'Host': host})
+        response = connection.getresponse()
+        return response.status, dict(response.getheaders()), response.read().decode(errors='replace')
+    finally:
+        connection.close()
+$script" "$@"
 }
 tunnel_diagnostics() {
   # shellcheck disable=SC2016 # expands on the node
@@ -1993,6 +1999,116 @@ tunnel_diagnostics() {
       engine logs --tail 30 "$container" 2>&1
     done
     tail -n 30 /tmp/mmd.log' >&2 || true
+}
+
+# connector_ports NODE COUNT: check the replica layout and print the edge ports.
+connector_ports() {
+  local node=$1 count=$2 running ports
+  local -a ids
+  running=$(connectors_of "$node") || return 1
+  [ -n "$running" ] || fail "$node has no running connectors"
+  mapfile -t ids <<<"$running"
+  [ "${#ids[@]}" = "$count" ] || fail "$node has ${#ids[@]} running connectors, expected $count"
+  ports=$(on "$node" engine inspect "${ids[@]}" | python3 -c '
+import json, sys
+ports, services = set(), set()
+for connector in json.load(sys.stdin):
+    config = connector["Config"]
+    services.add(config["Labels"]["com.docker.compose.service"])
+    args = config["Cmd"]
+    host, port = args[args.index("--metrics") + 1].rsplit(":", 1)
+    assert host == "127.0.0.1", host
+    ports.add(int(port) + 1000)
+    mounts = [(mount["Source"], mount["RW"]) for mount in connector["Mounts"]
+              if mount["Destination"] == "/etc/cloudflared"]
+    assert mounts == [(sys.argv[1], False)], mounts
+assert len(ports) == len(services) == int(sys.argv[2]), (ports, services)
+print(*sorted(ports))
+' "/var/lib/mm/ingress/tunnels/$PROJECT_ID-production" "$count") \
+    || fail "$node does not use distinct Compose services and metrics ports with a shared read-only config directory"
+  printf '%s\n' "$ports"
+}
+
+check_connector_routes() {
+  local node=$1 ports
+  local -a edge_ports
+  ports=$(connector_ports "$node" "$2")
+  read -ra edge_ports <<<"$ports"
+  edge "$node" "
+import sys
+for port in map(int, sys.argv[1:]):
+    status, _, body = edge('GET', '$TUNNEL_SHOP', '/cgi-bin/id', port=port)
+    assert status == 200 and body.strip(), (port, status, body)
+" "${edge_ports[@]}" || { tunnel_diagnostics "$node"; fail "$node's connectors do not all serve requests"; }
+}
+
+# A rotating node must keep serving through at least one of its own connectors.
+rotate_tunnel_token() {
+  local token=$1 node ports old id expected actual started probe_failed=0 applied=0
+  local -a edge_ports starts
+  local -A before probes
+  tunnel_token roll "$token"
+  expected=$(sha256sum "$token" | cut -d' ' -f1)
+  for node in $NODES; do
+    before[$node]=$(connectors_of "$node")
+    tunnel_secret "$node" "$token"
+  done
+  for node in $NODES; do
+    ports=$(connector_ports "$node" 2)
+    read -ra edge_ports <<<"$ports"
+    on "$node" rm -f /tmp/tunnel-probe-ready /tmp/tunnel-probe-stop
+    edge "$node" "
+import sys, time
+from pathlib import Path
+ports = list(map(int, sys.argv[1:]))
+stop = Path('/tmp/tunnel-probe-stop')
+ready = Path('/tmp/tunnel-probe-ready')
+deadline = time.monotonic() + 300
+while not stop.exists():
+    errors = []
+    for port in ports:
+        try:
+            status, _, body = edge('GET', '$TUNNEL_SHOP', '/cgi-bin/id', port=port, timeout=2)
+            if status == 200 and body.strip():
+                break
+            errors.append((port, status, body))
+        except (OSError, http.client.HTTPException) as error:
+            errors.append((port, str(error)))
+    else:
+        sys.exit('neither connector served the route: %s' % errors)
+    ready.touch()
+    if time.monotonic() >= deadline:
+        sys.exit('token rotation did not finish within 300 s')
+    time.sleep(0.1)
+" "${edge_ports[@]}" >"$token.$node.log" 2>&1 &
+    probes[$node]=$!
+  done
+  for node in $NODES; do
+    for _ in $(seq 1 30); do on "$node" test -f /tmp/tunnel-probe-ready && break; sleep 1; done
+    on "$node" test -f /tmp/tunnel-probe-ready || { cat "$token.$node.log" >&2; fail "$node's tunnel probe did not start"; }
+  done
+  deploy_ingress >"$token.apply.log" 2>&1 || applied=$?
+  for node in $NODES; do on "$node" touch /tmp/tunnel-probe-stop; done
+  for node in $NODES; do
+    if ! wait "${probes[$node]}"; then
+      printf '%s: ' "$node" >&2
+      cat "$token.$node.log" >&2
+      probe_failed=1
+    fi
+  done
+  [ "$applied" = 0 ] || { cat "$token.apply.log" >&2; fail "the tunnel token rotation failed"; }
+  [ "$probe_failed" = 0 ] || fail "a node stopped serving through its connectors during the token rotation"
+  for node in $NODES; do
+    check_connector_routes "$node" 2
+    while read -r old; do
+      if on "$node" engine inspect "$old" >/dev/null 2>&1; then fail "$node kept connector $old after the token rotation"; fi
+    done <<<"${before[$node]}"
+    actual=$(on "$node" sha256sum "/var/lib/mm/ingress/tunnels/$PROJECT_ID-production/token" | cut -d' ' -f1)
+    [ "$actual" = "$expected" ] || fail "$node's connectors do not have the rotated token"
+    started=$(while read -r id; do started_ms "$node" "$id"; done < <(connectors_of "$node") | sort -n)
+    mapfile -t starts <<<"$started"
+    [ "$((starts[1] - starts[0]))" -ge 3000 ] || fail "$node started both replacement connectors before the first one was ready"
+  done
 }
 
 tunnel_stages() {
@@ -2018,9 +2134,26 @@ rule=$(sed -n 's/^.*hostname: *//p' "$config" | while read -r host; do printf 'H
 proxy=$(sed -n 's/^.*service: *\(http:.*\)$/\1/p' "$config" | head -n 1)
 printf 'http:\n  routers:\n    edge:\n      rule: "%s"\n      service: proxy\n  services:\n    proxy:\n      loadBalancer:\n        servers: [{url: "%s"}]\n' "${rule% || }" "$proxy" >/tmp/edge.yaml
 mkdir -p /tmp/www
-case $secret in *'"s":"slow'*) sleep 8 ;; esac
-case $secret in *'"s":"never'*) ;; *) printf '{"status":200,"readyConnections":4,"connectorId":"stub"}' >/tmp/www/ready ;; esac
+rm -f /tmp/www/ready
+case $secret in
+  *'"s":"slow'*) sleep 8 ;;
+  *'"s":"roll'*) sleep 3 ;;
+esac
 httpd -p "$metrics" -h /tmp/www
+ready() { printf '{"status":200,"readyConnections":4,"connectorId":"stub"}' >/tmp/www/ready; }
+case $secret in
+  *'"s":"never'*) ;;
+  *'"s":"roll'*)
+    # A replacement reports ready only once it actually serves the test route.
+    (
+      until wget -q -T 1 -O /dev/null --header 'Host: shop.tunnel.test' "http://127.0.0.1:$((port + 1000))/cgi-bin/id"; do
+        sleep 0.1
+      done
+      ready
+    ) &
+    ;;
+  *) ready ;;
+esac
 exec traefik --entrypoints.edge.address="127.0.0.1:$((port + 1000))" --providers.file.filename=/tmp/edge.yaml --log.level=ERROR
 SH
   chmod 755 "$TMP/stub/cloudflared"
@@ -2246,8 +2379,20 @@ print('ok')" || { tunnel_diagnostics "$node"; fail "the websocket did not upgrad
   mm_as alice doctor >"$TMP/tunnel-doctor-stopped.log" 2>&1 || true
   has "$TMP/tunnel-doctor-stopped.log" MM_TUNNEL_NOT_CONNECTED "node 'app-3'"
   edge app-1 "assert edge('GET', '$TUNNEL_SHOP', '/cgi-bin/id')[0] == 200" || fail "app-1 stopped serving while app-3's connector was stopped"
-  on app-3 engine start "${CONNECTOR[app-3]}" >/dev/null
-  printf '  ok   app-3 was reported as not connected while app-1 served\n'
+  step "tunnel: repair a connector whose restored files belong to mmd"
+  local directory="/var/lib/mm/ingress/tunnels/$PROJECT_ID-production"
+  on app-3 chown 0:0 "$directory" "$directory/config.yaml" "$directory/token"
+  for _ in $(seq 1 60); do
+    if [ "$(on app-3 stat -c '%u:%g:%a' "$directory" "$directory/config.yaml" "$directory/token")" = $'65532:65532:700\n65532:65532:400\n65532:65532:400' ] &&
+       edge app-3 "assert edge('GET', '$TUNNEL_SHOP', '/cgi-bin/id')[0] == 200" 2>/dev/null; then
+      break
+    fi
+    sleep 1
+  done
+  [ "$(on app-3 stat -c '%u:%g:%a' "$directory" "$directory/config.yaml" "$directory/token")" = $'65532:65532:700\n65532:65532:400\n65532:65532:400' ] \
+    || fail "app-3 did not restore connector file ownership and modes"
+  check_connector_routes app-3 1
+  printf '  ok   app-3 recovered its connector without a deploy while app-1 served\n'
 
   step "tunnel: a connector that does not connect stops the rollout on its node, which goes back to the one it ran"
   tunnel_token never "$TMP/token-never"
@@ -2265,6 +2410,28 @@ print('ok')" || { tunnel_diagnostics "$node"; fail "the websocket did not upgrad
   edge app-1 "assert edge('GET', '$TUNNEL_SHOP', '/cgi-bin/id')[0] == 200" || { tunnel_diagnostics app-1; fail "app-1 does not serve with the connector it ran before"; }
   tunnel_secret app-1 "$TMP/token-slow"
   printf '  ok   app-1 went back to its connector; app-2 and app-3 were not changed\n'
+
+  step "tunnel: scale to two connectors on each node and send requests through all six"
+  ENVIRONMENT_LINES=${ENVIRONMENT_LINES/image: $TUNNEL_IMAGE/image: $TUNNEL_IMAGE, replicas: 2}
+  commit "$(users alice bob)" "two tunnel connectors per node"
+  publish
+  deploy_ingress >"$TMP/tunnel-scale-up.log" 2>&1 || { cat "$TMP/tunnel-scale-up.log"; fail "the tunnel did not scale to two connectors per node"; }
+  for node in $NODES; do check_connector_routes "$node" 2; done
+
+  step "tunnel: roll the token twice; every node keeps serving and all six connectors are replaced each time"
+  rotate_tunnel_token "$TMP/token-rotation-first"
+  rotate_tunnel_token "$TMP/token-rotation-second"
+
+  step "tunnel: scale back to one connector per node"
+  ENVIRONMENT_LINES=${ENVIRONMENT_LINES/replicas: 2/replicas: 1}
+  commit "$(users alice bob)" "one tunnel connector per node again"
+  publish
+  deploy_ingress >"$TMP/tunnel-scale-down.log" 2>&1 || { cat "$TMP/tunnel-scale-down.log"; fail "the tunnel did not scale back to one connector per node"; }
+  for node in $NODES; do
+    check_connector_routes "$node" 1
+    [ "$(on "$node" engine ps -aq --filter label=io.mm.component=cluster-tunnel | wc -l)" = 1 ] \
+      || fail "$node kept an extra connector after scale-down"
+  done
 
   step "tunnel: without routes every node takes its connector and proxy away"
   STACK_LINES=''

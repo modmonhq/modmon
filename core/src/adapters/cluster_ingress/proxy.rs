@@ -26,6 +26,15 @@ impl IngressKeeper {
             .map(|(name, table)| (name.as_str(), table))
             .chain(adding)
             .collect::<Vec<_>>();
+        for (name, table) in &serving {
+            if table
+                .tunnel
+                .as_ref()
+                .is_some_and(|t| t.metrics_port.is_some())
+            {
+                self.options.ensure_connector_access(name)?;
+            }
+        }
         let (compose, changed) = self.prepare(&serving)?;
         if start || changed {
             self.engine(
@@ -88,7 +97,10 @@ impl IngressKeeper {
 
     /// The directories and files the proxy mounts, made before it starts,
     /// and its Compose file; says whether that file changed.
-    fn prepare(&self, serving: &[(&str, &IngressTable)]) -> Result<(String, bool), MmError> {
+    pub(super) fn prepare(
+        &self,
+        serving: &[(&str, &IngressTable)],
+    ) -> Result<(String, bool), MmError> {
         let root = &self.options.root;
         directory(root, 0o755)?;
         directory(&root.join(TABLES_DIRECTORY), 0o700)?;

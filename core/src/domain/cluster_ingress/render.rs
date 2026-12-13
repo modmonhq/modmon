@@ -9,7 +9,7 @@ use super::{
     ACME_DIRECTORY, ACME_FILE, Backends, CERTIFICATES_DIRECTORY, CHECK_PORT, CONNECTOR_CONFIG,
     CONNECTOR_DIRECTORY, CONNECTOR_TOKEN, CONNECTOR_USER, DYNAMIC_DIRECTORY, HTTP_PORT, HTTPS_PORT,
     IngressTable, PROXY_PROJECT, TUNNEL_PORT, TUNNELS_DIRECTORY, TableTunnel, allow_expression,
-    connector_config, connector_service,
+    connector_config, connector_ports, connector_replica_service,
 };
 
 /// The ACME resolver of the proxy, as on a single host.
@@ -398,12 +398,25 @@ pub fn proxy_compose(
     };
     let mut services = BTreeMap::from([("proxy".to_owned(), ComposeService::Proxy(proxy))]);
     for (table, routes) in serving {
-        if let Some(tunnel) = &routes.tunnel
-            && let Some(port) = tunnel.metrics_port
-        {
+        let Some(tunnel) = &routes.tunnel else {
+            continue;
+        };
+        let mut ports = connector_ports(tunnel).peekable();
+        if ports.peek().is_none() {
+            continue;
+        }
+        let config = connector_config(&routes.routes)?;
+        let config_digest = blake3::hash(config.as_bytes()).to_hex();
+        for (index, port) in ports {
             services.insert(
-                connector_service(table),
-                ComposeService::Connector(connector(root, table, routes, tunnel, port)?),
+                connector_replica_service(table, index),
+                ComposeService::Connector(connector(
+                    root,
+                    table,
+                    tunnel,
+                    port,
+                    &config_digest[..16],
+                )),
             );
         }
     }
@@ -420,12 +433,11 @@ pub fn proxy_compose(
 fn connector(
     root: &str,
     table: &str,
-    routes: &IngressTable,
     tunnel: &TableTunnel,
     port: u16,
-) -> Result<ConnectorService, String> {
-    let config = connector_config(&routes.routes)?;
-    Ok(ConnectorService {
+    config_digest: &str,
+) -> ConnectorService {
+    ConnectorService {
         image: tunnel.image.clone(),
         restart: "unless-stopped",
         user: format!("{CONNECTOR_USER}:{CONNECTOR_USER}"),
@@ -454,14 +466,11 @@ fn connector(
         userns_mode: "host",
         labels: BTreeMap::from([
             ("io.mm.component", "cluster-tunnel".to_owned()),
-            (
-                "io.mm.config",
-                blake3::hash(config.as_bytes()).to_hex()[..16].to_owned(),
-            ),
+            ("io.mm.config", config_digest.to_owned()),
             ("io.mm.token-generation", tunnel.generation.to_string()),
         ]),
         stop_grace_period: "30s",
-    })
+    }
 }
 
 #[derive(Serialize)]

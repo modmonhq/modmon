@@ -13,18 +13,37 @@ pub struct TunnelToken {
 
 impl EnvironmentManager {
     /// The secret that holds the selected environment's tunnel token and
-    /// the connector's image, when the environment uses a tunnel.
+    /// the connector's image and replica count, when the environment uses a tunnel.
     pub fn environment_tunnel(
         &self,
         selection: &WorkspaceSelection,
-    ) -> Result<Option<(String, String)>, MmError> {
+    ) -> Result<Option<(String, String, u16)>, MmError> {
         let document = self.documents.load_from(&selection.start)?;
         let environment = resolve_environment(&document, selection.environment.as_deref())?;
-        Ok(document
+        let Some(ingress) = document
             .config
             .environments
             .get(&environment)
-            .and_then(|config| config.ingress.as_ref()?.tunnel()))
+            .and_then(|config| config.ingress.as_ref())
+        else {
+            return Ok(None);
+        };
+        let (Some((token, image)), Some(replicas)) = (ingress.tunnel(), ingress.tunnel_replicas())
+        else {
+            return Ok(None);
+        };
+        if let Some(scope) = &selection.node
+            && let Some(target) = document.config.targets.get(&scope.target)
+        {
+            let nodes = target
+                .ingress_nodes()
+                .map_err(|message| MmError::Placement { message })?;
+            crate::domain::cluster_ingress::validate_tunnel_replicas(replicas, nodes.len())
+                .map_err(|problem| MmError::Environment {
+                    message: format!("{environment} on target '{}': {problem}", scope.target),
+                })?;
+        }
+        Ok(Some((token, image, replicas)))
     }
 
     /// The name an ingress node keeps the selected environment's routes

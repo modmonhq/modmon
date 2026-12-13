@@ -20,6 +20,7 @@ use crate::domain::error::MmError;
 use crate::domain::healing::{HealthStep, RestartEvent, ServiceRestarts};
 use crate::domain::remote::RemoteScope;
 
+mod boot;
 pub mod store;
 
 pub use store::{WatchedEnvironment, WatchedService};
@@ -35,6 +36,9 @@ const ENGINE_PATIENCE: Duration = Duration::from_secs(10);
 pub trait HealHost: Send + Sync {
     /// Whether a deployment holds the environment of `scope` now.
     fn deploying(&self, scope: &RemoteScope) -> bool;
+
+    /// Start an existing container after a failed engine restore.
+    async fn boot_start(&self, scope: &RemoteScope, id: &str) -> Result<(), MmError>;
 
     /// Restarts the container `id` of a service as `mm service restart`
     /// does. `Ok(false)` when the daemon had no turn for it now.
@@ -65,6 +69,7 @@ struct Seen {
     service: String,
     unhealthy: bool,
     healthy: bool,
+    boot_start: bool,
 }
 
 impl Seen {
@@ -94,6 +99,7 @@ impl Seen {
             service: label("com.docker.compose.service")?,
             unhealthy: health("unhealthy"),
             healthy: health("healthy"),
+            boot_start: boot::needs_start(inspected),
         })
     }
 }
@@ -103,10 +109,12 @@ pub struct Healer {
     state_root: PathBuf,
     names: Arc<NameResolver>,
     engine: Option<EngineApi>,
+    runtime: Arc<dyn crate::app::ports::RuntimeDriver>,
     /// Since when each unhealthy container has been seen unhealthy.
     unhealthy: Mutex<BTreeMap<String, Instant>>,
     /// The services a restart runs for now.
     restarting: Mutex<BTreeSet<String>>,
+    boot_attempts: Mutex<BTreeMap<String, Instant>>,
     /// One change of the history files at a time.
     writing: Mutex<()>,
 }
@@ -137,14 +145,17 @@ impl Healer {
         state_root: &Path,
         names: Arc<NameResolver>,
         engine: Option<EngineApi>,
+        runtime: Arc<dyn crate::app::ports::RuntimeDriver>,
     ) -> Arc<Self> {
         Arc::new(Self {
             directory: state_root.join(HEALTH_DIRECTORY),
             state_root: state_root.to_path_buf(),
             names,
             engine,
+            runtime,
             unhealthy: Mutex::new(BTreeMap::new()),
             restarting: Mutex::new(BTreeSet::new()),
+            boot_attempts: Mutex::new(BTreeMap::new()),
             writing: Mutex::new(()),
         })
     }
@@ -268,6 +279,7 @@ impl Healer {
         }
         if !host.deploying(scope) {
             for service in &environment.services {
+                self.restore_boot(host, environment, service, &containers, leaving, held);
                 self.look_at_service(
                     host,
                     environment,

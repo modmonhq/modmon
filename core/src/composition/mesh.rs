@@ -146,6 +146,7 @@ pub fn healer(
         &config.state_root,
         names,
         super::engine_api::host_api(config.host_runtime()),
+        host_engine(config),
     )
 }
 

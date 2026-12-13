@@ -2006,13 +2006,26 @@ root.
 
 A node that reboots runs its services again without a deployment. On a cluster
 target mm gives every service whose Compose files set no `restart:` policy
-`restart: unless-stopped`, and the plan lists those services. The mesh, the
-firewall rules, and the node's name resolver come back before the containers
-do. A service that mounts a [shared volume](#shared-volumes-across-nodes)
+`restart: unless-stopped`, and the plan lists those services. The mesh unit
+runs before Docker and Podman's boot restart service. For the first ten
+minutes after Linux boots, `mmd` checks the last deployment's containers
+and retries failed starts at most once every 30 seconds per container.
+It starts existing `always` containers and retries `unless-stopped` only
+when the engine reports a start error. A normal stop stays in effect.
+It does not recreate missing containers or rerun jobs.
+
+A service that mounts a [shared volume](#shared-volumes-across-nodes)
 waits for the storage node when that one is not up yet, and `mmd` starts it
 when it is. Set `restart: "no"` on a service that must stay stopped; a service that
 exits by itself is reported as a failed deployment, because a service is
 expected to keep running (run a one-off task as a job).
+
+If `journalctl -b -u mm-mesh -u mm-network` reports a read-only
+`/etc/wireguard/mm0.key`, check `/usr/libexec/mmd --version` **on the node**.
+[Upgrade the hosts](#recover-or-upgrade) with `mm target setup plan --upgrade`
+and apply the reviewed plan. Since 0.2.3, `mmd` passes the key to `wg` over
+standard input. No writable `/etc` exception is needed. Check the result
+with `mm target mesh status` and `mm service status`.
 
 ### Place services on nodes
 
@@ -2730,10 +2743,12 @@ takes no new connections; requests already in flight finish first, for up to
 #### Cloudflare Tunnel
 
 An environment whose hosts keep every port closed takes its routes through a
-Cloudflare Tunnel instead: `ingress.type: cloudflared` runs a connector next
+Cloudflare Tunnel instead: `ingress.type: cloudflared` runs connectors next
 to the proxy on every ingress node, writes the connector's configuration from
 the routes, and closes ports 80 and 443 while no other environment on the node
 uses them. Routes, `headers`, `allow`, `balance`, and draining work as above.
+`cloudflared.replicas` defaults to one per ingress node. Set it to two to
+keep a connector available on each node during rolling updates.
 See [Serve a cluster through Cloudflare Tunnel](./how-to/cloudflare-tunnel.md).
 
 ```yaml
@@ -2743,7 +2758,7 @@ environments:
     domains: { shop: shop.example.com }
     ingress:
       type: cloudflared
-      cloudflared: { token: cloudflare.tunnel-token }
+      cloudflared: { token: cloudflare.tunnel-token, replicas: 2 }
 ```
 
 #### Take a container out without dropping a request

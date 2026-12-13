@@ -1571,6 +1571,12 @@ impl mm::app::ports::ProcessRunner for IngressEngine {
             } else {
                 (1, "", "Error: No such container: mm-ingress-proxy-1")
             }
+        } else if command.contains(" logs --tail 1 mm-ingress-tunnel-") {
+            (
+                0,
+                "",
+                "open /etc/cloudflared/config.yaml: permission denied (fixture-value)\n",
+            )
         } else if command.contains(" up ") {
             if self.starts.load(Ordering::SeqCst) {
                 self.up.store(true, Ordering::SeqCst);
@@ -1663,6 +1669,7 @@ async fn the_ingress_keeper_starts_a_proxy_container_that_is_gone() -> TestResul
     let ingress = mm::adapters::cluster_ingress::IngressOptions {
         image: "traefik@sha256:abc".to_owned(),
         check_port: proxy_check_port(Arc::clone(&engine)).await?,
+        connector_user: None,
         look_every: Duration::from_millis(500),
         ..mm::adapters::cluster_ingress::IngressOptions::on_node(
             directory.path(),
@@ -1700,6 +1707,43 @@ async fn the_ingress_keeper_starts_a_proxy_container_that_is_gone() -> TestResul
 
     engine.starts.store(true, Ordering::SeqCst);
     eventually(|| node.proxy_fault().is_none(), "the proxy starting again").await?;
+    // Compose succeeds and the proxy answers, but the connector exits.
+    let mut tunnel = table.clone();
+    tunnel.tunnel = Some(mm::domain::cluster_ingress::TableTunnel {
+        replicas: 1,
+        token: "cloudflare.token".to_owned(),
+        image: "cloudflare/cloudflared@sha256:abc".to_owned(),
+        metrics_port: Some(7960),
+        generation: 1,
+    });
+    let config = mm::adapters::cluster_ingress::IngressOptions {
+        connector_user: None,
+        ..mm::adapters::cluster_ingress::IngressOptions::on_node(
+            directory.path(),
+            RuntimeKind::PodmanCompose,
+        )
+    };
+    mm::adapters::cluster_ingress::write_connector_files(
+        &config,
+        "shop-production",
+        &tunnel,
+        b"fixture-value",
+    )?;
+    std::fs::write(
+        routes.join("shop-production.json"),
+        serde_json::to_vec(&tunnel)?,
+    )?;
+    eventually(
+        || node.proxy_fault().is_some(),
+        "a failed connector startup",
+    )
+    .await?;
+    let reason = node.proxy_fault().ok_or("missing connector failure")?;
+    assert!(
+        reason.contains("MM_TUNNEL_NOT_CONNECTED") && reason.contains("permission denied"),
+        "{reason}"
+    );
+    assert!(!reason.contains("fixture-value"));
     let commands = engine.commands.lock().map_err(|_| "poisoned")?.clone();
     assert!(
         commands.iter().any(

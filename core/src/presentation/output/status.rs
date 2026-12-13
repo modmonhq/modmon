@@ -391,17 +391,26 @@ pub(crate) fn node_notes(snapshot: &WorkspaceSnapshot) -> Vec<String> {
             ));
         }
         if let Some(tunnel) = &node.tunnel {
-            notes.push(format!(
-                "node {}: the tunnel connector {}",
-                terminal_safe(&node.name),
-                match tunnel.connections {
-                    None => "does not answer; `mm doctor` says what to do".to_owned(),
-                    Some(0) =>
-                        "holds no connection to Cloudflare; `mm doctor` says what to do".to_owned(),
-                    Some(1) => "holds 1 connection to Cloudflare".to_owned(),
-                    Some(count) => format!("holds {count} connections to Cloudflare"),
+            let status = if let Some(connected) = tunnel.connected_replicas {
+                let mut status = format!(
+                    "{connected}/{} tunnel connectors connected to Cloudflare",
+                    tunnel.replicas
+                );
+                if connected < tunnel.replicas {
+                    status.push_str("; `mm doctor` says what to do");
                 }
-            ));
+                status
+            } else {
+                match tunnel.connections {
+                    None => "the tunnel connector does not answer; `mm doctor` says what to do"
+                        .to_owned(),
+                    Some(0) =>
+                        "the tunnel connector holds no connection to Cloudflare; `mm doctor` says what to do".to_owned(),
+                    Some(1) => "the tunnel connector holds 1 connection to Cloudflare".to_owned(),
+                    Some(count) => format!("the tunnel connector holds {count} connections to Cloudflare"),
+                }
+            };
+            notes.push(format!("node {}: {status}", terminal_safe(&node.name)));
         }
     }
     // A single remote host reports its own.

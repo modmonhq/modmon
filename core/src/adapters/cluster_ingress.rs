@@ -39,6 +39,7 @@ pub use acme::forget_provided_certificates;
 mod proxy;
 #[path = "cluster_ingress/repair.rs"]
 mod repair;
+mod rolling;
 #[path = "cluster_ingress/tunnel.rs"]
 mod tunnel;
 pub use tunnel::{ready_connections, tunnel_directory, write_connector_files};
@@ -111,6 +112,8 @@ pub struct IngressKeeper {
     /// The last count whose tables the proxy runs.
     served: tokio::sync::watch::Sender<u64>,
     changed: Notify,
+    // Repair must not run a project-wide `up` in the middle of a roll.
+    compose: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for IngressKeeper {
@@ -143,6 +146,7 @@ impl IngressKeeper {
             asked: AtomicU64::new(0),
             served: tokio::sync::watch::Sender::new(0),
             changed: Notify::new(),
+            compose: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -317,6 +321,7 @@ impl IngressKeeper {
 #[async_trait::async_trait]
 impl IngressHost for IngressKeeper {
     async fn ensure_proxy(&self, table: &str, routes: &IngressTable) -> Result<(), MmError> {
+        let _turn = self.compose.lock().await;
         self.converge(Some((table, routes)), true).await
     }
 
@@ -347,6 +352,7 @@ impl IngressHost for IngressKeeper {
         routes: &IngressTable,
         token: Option<&[u8]>,
     ) -> Result<(), MmError> {
+        let _turn = self.compose.lock().await;
         // Ports 80 and 443 belong to every environment on the node: two of
         // them must not ask for the same requests.
         for (other, served) in self.tables()? {
@@ -409,6 +415,7 @@ impl IngressHost for IngressKeeper {
     }
 
     async fn withdraw(&self, table: &str, network: Option<&str>) -> Result<(), MmError> {
+        let _turn = self.compose.lock().await;
         let tables = self.options.root.join(TABLES_DIRECTORY);
         if remove(&tables.join(format!("{table}.json")))? {
             self.served_now().await?;

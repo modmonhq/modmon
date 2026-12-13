@@ -21,6 +21,24 @@ pub(super) fn validate_environment_ingress(
         let Some((token, image)) = ingress.tunnel() else {
             continue;
         };
+        let target = environment
+            .target
+            .as_deref()
+            .unwrap_or(&document.config.target);
+        if let Some(replicas) = ingress.tunnel_replicas()
+            && let Some(config) = document.config.targets.get(target)
+            && let Ok(nodes) = config.ingress_nodes()
+            && let Err(problem) =
+                crate::domain::cluster_ingress::validate_tunnel_replicas(replicas, nodes.len())
+        {
+            report.push(
+                Diagnostic::error(
+                    "MM_TUNNEL_REPLICAS_INVALID",
+                    format!("environments.{name} on target '{target}': {problem}"),
+                )
+                .at_path(source),
+            );
+        }
         if !document.config.secrets.contains_key(&token) {
             report.push(
                 Diagnostic::error(
