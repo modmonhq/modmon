@@ -5,7 +5,7 @@ Documentation=https://mm.local/docs/remote-daemon
 # mesh starts: mmd, the container engine, and the shared-storage server.
 After=network-online.target
 Wants=network-online.target
-Before=mmd.service docker.service podman.service nfs-server.service remote-fs-pre.target
+Before=mmd.service docker.service podman.service podman-restart.service nfs-server.service remote-fs-pre.target
 # A host that is not a cluster node has no mesh state and skips this unit.
 ConditionPathExists=/var/lib/mm/mesh/mesh.json
 
@@ -13,8 +13,8 @@ ConditionPathExists=/var/lib/mm/mesh/mesh.json
 Type=oneshot
 RemainAfterExit=yes
 # Brings mm0 to the state mmd stored at the last reviewed apply. The private
-# key is read by WireGuard from a file under /var/lib/mm/mesh; it is never an
-# argument or an output. Stopping this unit leaves the interface in place.
+# key goes to wg over stdin; neither /etc nor the stored state needs to be
+# writable. Stopping this unit leaves the interface in place.
 # Before it touches the interface it loads the firewall chains MM-MESH and
 # MM-MESH-IN, which keep everything off the mesh but the hosts themselves
 # and the cluster's networks.

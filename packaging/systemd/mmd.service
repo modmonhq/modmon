@@ -1,7 +1,8 @@
 [Unit]
 Description=mm privileged target daemon
 Documentation=https://mm.local/docs/remote-daemon
-After=network-online.target mm-mesh.service
+# Discover the local engine socket even when the engine starts after mmd.
+After=network-online.target mm-mesh.service docker.socket podman.socket
 Wants=network-online.target
 # mmd answers names for this host's containers, so a daemon that keeps
 # failing is started again for as long as it takes.

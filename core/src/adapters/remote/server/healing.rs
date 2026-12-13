@@ -140,6 +140,21 @@ impl crate::adapters::healing::HealHost for RemoteDaemon {
         crate::adapters::autoscale::ScaleHost::deploying(self, scope)
     }
 
+    async fn boot_start(&self, scope: &RemoteScope, id: &str) -> Result<(), MmError> {
+        let holder = Holder {
+            principal: "mmd boot".to_owned(),
+            operation: "restore a container at boot".to_owned(),
+            since_unix_ms: now_unix_ms()?,
+        };
+        let _turn = self.gate.enter_engine(holder, HEAL_TURN).await?;
+        if let Some(healing) = &self.healing
+            && !crate::adapters::autoscale::ScaleHost::deploying(self, scope)
+        {
+            healing.start_if_waiting(scope, id).await?;
+        }
+        Ok(())
+    }
+
     async fn restart(
         &self,
         watched: &crate::adapters::healing::WatchedEnvironment,

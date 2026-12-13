@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-12
+
+Remote protocol: 1. No protocol change.
+
+### Fixed
+
+- On cluster nodes, the mesh now starts before Podman's boot restart service.
+  During the first ten minutes after boot, `mmd` retries failed starts of
+  deployed services that the engine left behind. Upgrade the hosts with
+  `mm target setup plan --upgrade` and apply the reviewed plan to install
+  the daemon and boot units, including the WireGuard fix from 0.2.3 (#152).
+
 ## [0.2.3] - 2026-12-12
 
 Remote protocol: 1. Additive: `mm` 0.2.3 works with hosts on earlier

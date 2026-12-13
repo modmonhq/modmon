@@ -559,6 +559,7 @@ fn the_boot_unit_loads_the_chains_before_the_engine_and_the_daemon() {
         "mmd.service",
         "docker.service",
         "podman.service",
+        "podman-restart.service",
         "nfs-server.service",
     ] {
         assert!(before.contains(started_later), "{before}");

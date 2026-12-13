@@ -757,7 +757,18 @@ async fn the_stored_state_brings_the_interface_back_after_a_reboot() -> TestResu
     assert_eq!(status.peers.len(), 2);
     assert!(status.peers.iter().all(|peer| !peer.on_interface));
 
+    // Neither boot unit can write under /etc. Make even a temporary key
+    // there impossible, including when this test runs as root.
+    let legacy = host.directory.path().join("wireguard");
+    std::fs::create_dir_all(&legacy)?;
+    std::fs::create_dir(legacy.join("mm0.key"))?;
+    let before_boot = host.all_commands()?.len();
     let restored = host.mesh.up().await?;
+    assert!(
+        host.all_commands()?[before_boot..]
+            .iter()
+            .any(|command| command == "wg set mm0 private-key /dev/stdin")
+    );
     assert!(restored.changed);
     let after = host.mm0()?;
     assert_eq!(after.public_key, Some(public_key));

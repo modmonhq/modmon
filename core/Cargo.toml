@@ -1,6 +1,6 @@
 [package]
 name = "mm"
-version = "0.2.3"
+version = "0.2.4"
 description = "Turn a list of servers into one cluster that runs your Docker Compose project"
 edition = "2024"
 rust-version = "1.99"
@@ -91,7 +91,7 @@ x509-parser = "0.18.1"
 [target.'cfg(unix)'.dependencies]
 # Takes the sockets systemd kept for mmd across a restart (LISTEN_FDS).
 listenfd = "1.0.2"
-rustix = { version = "1.1.4", features = ["fs", "net", "process"] }
+rustix = { version = "1.1.4", features = ["fs", "net", "process", "time"] }
 
 [dev-dependencies]
 assert_cmd = "2.0.17"
