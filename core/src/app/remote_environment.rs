@@ -147,6 +147,9 @@ pub struct RemoteEnvironment {
     compose_wait: std::time::Duration,
     /// The environment's `deploy.mm-version`.
     version_pin: Option<crate::domain::version_pin::VersionPin>,
+    /// The oldest `mmd` that plans what the configuration asks for, and
+    /// why: an older one would ignore a key it does not know.
+    required_mmd: Option<(&'static str, String)>,
     /// Every environment of the project, which tells this environment's
     /// networks from another's (`domain::cluster_network::environment_network`).
     /// Empty: a plan takes no network away.
@@ -173,6 +176,7 @@ impl RemoteEnvironment {
             progress_timeout: crate::domain::config::DEFAULT_PROGRESS_TIMEOUT,
             compose_wait: std::time::Duration::ZERO,
             version_pin: None,
+            required_mmd: None,
             environments: Vec::new(),
             template_defaults: std::collections::BTreeSet::new(),
         })

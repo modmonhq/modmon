@@ -191,7 +191,10 @@ impl RemoteEnvironment {
         let fetched_facts;
         let facts = match facts {
             Some(facts) => Some(facts),
-            None if self.is_cluster() || self.version_pin.is_some() => {
+            None if self.is_cluster()
+                || self.version_pin.is_some()
+                || self.required_mmd.is_some() =>
+            {
                 fetched_facts = self.node_facts(selected).await;
                 Some(fetched_facts.as_slice())
             }
@@ -219,6 +222,7 @@ impl RemoteEnvironment {
         );
         let plans = self.all_or_explain(selected, answers)?;
         pinned?;
+        self.check_required_hosts(selected, facts)?;
         let nodes = selected
             .iter()
             .zip(plans)

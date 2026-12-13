@@ -109,6 +109,10 @@ pub struct StackArtifactManifest {
     /// The `excludes` and `protected` paths of the development mounts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub masked_paths: Vec<crate::domain::development_mount::MaskedPath>,
+    /// The stack's volumes in the host's storage locations: `mmd` creates
+    /// their directories before the stack starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub located_volumes: Vec<crate::domain::storage_location::LocatedVolume>,
     pub artifact_hash: String,
 }
 
@@ -302,6 +306,14 @@ impl StackArtifactManifest {
                 hasher,
                 &serde_json::to_string(&self.masked_paths)
                     .map_err(|error| format!("could not hash masked paths: {error}"))?,
+            );
+        }
+        if !self.located_volumes.is_empty() {
+            hash_field(hasher, "located-volumes-v1");
+            hash_field(
+                hasher,
+                &serde_json::to_string(&self.located_volumes)
+                    .map_err(|error| format!("could not hash located volumes: {error}"))?,
             );
         }
         Ok(())

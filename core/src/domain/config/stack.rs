@@ -1,11 +1,13 @@
 //! A stack of `mm.yaml`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::IngressConfig;
+use crate::domain::storage_location::StackVolumeConfig;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -27,6 +29,11 @@ pub struct StackConfig {
     /// volumes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared_volumes: Vec<String>,
+    /// Where the host keeps some of this stack's top-level Compose volumes,
+    /// by volume key. A volume left out stays in the engine's default
+    /// place.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub volumes: BTreeMap<String, StackVolumeConfig>,
     /// Stacks a deployment rolls out before this one. Without it, stacks
     /// roll out in name order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -37,4 +44,15 @@ pub struct StackConfig {
     #[serde(skip)]
     #[schemars(skip)]
     pub storage: Option<crate::domain::shared_storage::StorageAccess>,
+}
+
+impl StackConfig {
+    /// The storage location `volume` has in `environment`, by name.
+    #[must_use]
+    pub fn volume_location(&self, volume: &str, environment: &str) -> Option<&str> {
+        self.volumes
+            .get(volume)
+            .and_then(|config| config.location.as_ref())
+            .and_then(|location| location.for_environment(environment))
+    }
 }

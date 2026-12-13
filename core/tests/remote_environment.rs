@@ -1818,6 +1818,7 @@ fn hardened_node_plan() -> mm::domain::deployment::DeploymentPlan {
             reason: None,
         }],
         masked_paths: Vec::new(),
+        located_volumes: Vec::new(),
         artifact_hash: "e".repeat(64),
     };
     let artifact_root = std::path::PathBuf::from("/var/lib/mm-home/compose/app");

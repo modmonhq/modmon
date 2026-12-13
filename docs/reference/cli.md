@@ -4871,8 +4871,8 @@ The shared volumes of the selected environment's target: the node that keeps the
 Usage: storage <COMMAND>
 
 Commands:
-  status  Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Exits 3 when a node does not answer or cannot reach the storage node
-  delete  Delete a shared volume's files from the storage node. Without --plan this prints what would be removed. Refused while a container on any node uses the volume. This is the only command that removes shared data: taking a volume out of `shared-volumes` keeps it
+  status  Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Then each host's storage locations: whether each is mounted, its free space, and the environment's volumes in it. Exits 3 when a node does not answer, cannot reach the storage node, or has a location in use that it cannot use
+  delete  Delete a shared volume's files from the storage node, or a volume's directory from a host's storage location. Without --plan this prints what would be removed. Refused while a container uses the volume. This is the only command that removes this data: taking a volume out of `shared-volumes` or `volumes:` keeps it
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -4883,7 +4883,7 @@ Options:
 #### `mm target storage status`
 
 ```text
-Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Exits 3 when a node does not answer or cannot reach the storage node
+Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Then each host's storage locations: whether each is mounted, its free space, and the environment's volumes in it. Exits 3 when a node does not answer, cannot reach the storage node, or has a location in use that it cannot use
 
 Usage: status
 
@@ -4895,17 +4895,20 @@ Options:
 #### `mm target storage delete`
 
 ```text
-Delete a shared volume's files from the storage node. Without --plan this prints what would be removed. Refused while a container on any node uses the volume. This is the only command that removes shared data: taking a volume out of `shared-volumes` keeps it
+Delete a shared volume's files from the storage node, or a volume's directory from a host's storage location. Without --plan this prints what would be removed. Refused while a container uses the volume. This is the only command that removes this data: taking a volume out of `shared-volumes` or `volumes:` keeps it
 
 Usage: delete [OPTIONS] <VOLUME>
 
 Arguments:
   <VOLUME>
-          The volume's name, as listed under `shared-volumes`
+          The volume's name, as listed under `shared-volumes` or `volumes:`
 
 Options:
       --stack <STACK>
           The stack the volume belongs to, when more than one stack keeps a volume of this name
+
+      --node <NODE>
+          The node whose storage location keeps the volume, when more than one node of a cluster keeps one of this name
 
       --plan <HASH>
           Delete what the plan with this hash showed, as printed without --plan

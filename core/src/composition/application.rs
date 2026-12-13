@@ -16,7 +16,10 @@ pub(crate) fn documents_on(scope: crate::app::DocumentScope<'_>) -> Arc<dyn Proj
         ));
     }
     if let Some(runtimes) = scope.host_runtimes {
-        documents = Arc::new(crate::app::HostDocuments::new(documents, runtimes.clone()));
+        documents = Arc::new(
+            crate::app::HostDocuments::new(documents, runtimes.clone())
+                .with_locations(scope.host_locations.cloned()),
+        );
     }
     match scope.node {
         Some(node) => Arc::new(crate::app::NodeDocuments::new(documents, node.clone())),

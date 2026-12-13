@@ -44,6 +44,19 @@ pub fn storage_keeper(config: &DaemonConfig) -> Arc<StorageKeeper> {
     )
 }
 
+/// Starts the containers that could not start while one of the host's
+/// storage locations was not mounted, once [`LocationKeeper::run`] is
+/// spawned.
+#[must_use]
+pub fn location_keeper(
+    config: &DaemonConfig,
+) -> Arc<crate::adapters::storage_location::LocationKeeper> {
+    crate::adapters::storage_location::LocationKeeper::new(
+        super::mesh::host_engine(config),
+        config.host_policy_path().to_path_buf(),
+    )
+}
+
 /// The node that keeps the shared volumes of the repo target `target`:
 /// `cluster.storage`, or its first node. `None` for a target that names
 /// one host.
@@ -79,6 +92,153 @@ pub(super) fn node(storage: Option<&SharedStorageNode>) -> Result<&SharedStorage
     })
 }
 
+/// What this host says about shared storage on `storage_node` (none on a
+/// target that names one host) and about its storage locations.
+pub(super) async fn status_here(
+    storage: Option<&SharedStorageNode>,
+    policy: Option<&Path>,
+    context: &RemoteRequestContext,
+    (storage_node, sizes): (&str, bool),
+) -> Result<crate::domain::shared_storage::StorageNodeStatus, MmError> {
+    let mut status = if storage_node.is_empty() {
+        crate::domain::shared_storage::StorageNodeStatus::default()
+    } else {
+        node(storage)?
+            .status(scope(context), storage_node, sizes)
+            .await?
+    };
+    if let Some(locations) = super::runtimes::host_locations(policy)? {
+        status.locations = crate::adapters::storage_location::location_statuses(
+            locations,
+            context.scope.project_id,
+            context.scope.environment.clone(),
+            sizes,
+        )
+        .await?;
+        status.mounted.retain(|name| {
+            !status.locations.iter().any(|location| {
+                location
+                    .volumes
+                    .iter()
+                    .any(|volume| volume.stack == name.stack && volume.volume == name.volume)
+            })
+        });
+    }
+    Ok(status)
+}
+
+/// The location of this host that keeps `name`, if one does.
+fn located_here(
+    policy: Option<&Path>,
+    context: &RemoteRequestContext,
+    name: &VolumeName,
+) -> Result<Option<(String, std::path::PathBuf, String)>, MmError> {
+    let Some(host) = super::runtimes::host_locations(policy)? else {
+        return Ok(None);
+    };
+    let scope = (context.scope.project_id, context.scope.environment.as_str());
+    Ok(crate::adapters::storage_location::located_directory(
+        &host, scope, name,
+    ))
+}
+
+/// What deleting `name` here removes: its directory in one of this
+/// host's storage locations, or else the shared volume this node keeps.
+pub(super) async fn plan_delete_here(
+    storage: Option<&SharedStorageNode>,
+    policy: Option<&Path>,
+    context: &RemoteRequestContext,
+    name: &VolumeName,
+) -> Result<VolumeDeletePlan, MmError> {
+    let Some((location, root, directory)) = located_here(policy, context, name)? else {
+        return node(storage)?.plan_delete(scope(context), name).await;
+    };
+    let engine = crate::adapters::storage_location::LocatedVolumes::new(
+        Arc::new(TokioProcessRunner),
+        context.scope.runtime,
+    );
+    let project = (context.scope.project_id, context.scope.environment.as_str());
+    let users = engine.users(project, name).await?;
+    let host = context
+        .scope
+        .node
+        .clone()
+        .unwrap_or_else(|| context.scope.target.clone());
+    if !users.is_empty() {
+        return Err(MmError::Remote {
+            code: "MM_STORAGE_IN_USE",
+            message: format!(
+                "container {} on '{host}' uses volume {name} in storage location '{location}'. Remove the services that mount it, or the volume from their Compose files, and deploy; then delete it",
+                users.join(", ")
+            ),
+        });
+    }
+    let path = root.join(&directory);
+    let counting = path.clone();
+    let counted = tokio::task::spawn_blocking(move || {
+        crate::adapters::shared_storage::count(
+            &counting,
+            std::time::Instant::now() + crate::adapters::shared_storage::COUNT_BUDGET,
+        )
+    })
+    .await
+    .map_err(|error| MmError::State {
+        message: format!("counting the volume's files stopped: {error}"),
+    })?;
+    let path = path.to_string_lossy().into_owned();
+    Ok(VolumeDeletePlan {
+        plan_hash: VolumeDeletePlan::hash_of(project.0, project.1, &host, &path),
+        node: host,
+        stack: name.stack.clone(),
+        volume: name.volume.clone(),
+        path,
+        bytes: counted.bytes,
+        files: counted.files,
+        counted: counted.complete,
+        declared: false,
+    })
+}
+
+/// Deletes `name` here once `plan_hash` is the hash its plan printed.
+pub(super) async fn delete_here(
+    storage: Option<&SharedStorageNode>,
+    policy: Option<&Path>,
+    context: &RemoteRequestContext,
+    (name, plan_hash): (&VolumeName, &str),
+) -> Result<VolumeDeleted, MmError> {
+    let Some((_, root, directory)) = located_here(policy, context, name)? else {
+        return node(storage)?.delete(scope(context), name, plan_hash).await;
+    };
+    let plan = plan_delete_here(storage, policy, context, name).await?;
+    if plan.plan_hash != plan_hash {
+        return Err(MmError::Security {
+            message: format!(
+                "plan {plan_hash} does not name deleting volume {name} on '{}'; run `mm target storage delete {}` again and use the hash it prints",
+                plan.node, name.volume
+            ),
+        });
+    }
+    let engine = crate::adapters::storage_location::LocatedVolumes::new(
+        Arc::new(TokioProcessRunner),
+        context.scope.runtime,
+    );
+    let project = (context.scope.project_id, context.scope.environment.as_str());
+    engine
+        .delete(
+            project,
+            name,
+            (&root, &directory),
+            crate::adapters::runtime::VOLUME_HELPER_IMAGE,
+        )
+        .await?;
+    Ok(VolumeDeleted {
+        node: plan.node,
+        stack: plan.stack,
+        volume: plan.volume,
+        path: plan.path,
+    })
+}
+
 pub(super) fn scope(context: &RemoteRequestContext) -> StorageScope<'_> {
     StorageScope {
         node: context.scope.node.as_deref(),
@@ -106,7 +266,7 @@ fn storage_environment(
     let environment =
         remote_environment_as(selection, home, runtime, identity)?.ok_or_else(|| {
             MmError::Environment {
-                message: "the selected environment runs on this machine; shared volumes are served between the nodes of a remote target, so pass --environment with an environment whose target lists nodes:"
+                message: "the selected environment runs on this machine; shared volumes and storage locations belong to remote hosts, so pass --environment with an environment whose target is a remote host or lists nodes:"
                     .to_owned(),
             }
         })?;
@@ -150,23 +310,42 @@ pub(crate) async fn target_storage(
 pub(crate) async fn plan_volume_delete(
     selection: &WorkspaceSelection,
     home: Option<&Path>,
-    (stack, volume): (Option<&str>, &str),
+    (stack, volume, node): (Option<&str>, &str, Option<&str>),
 ) -> Result<VolumeDeletePlan, MmError> {
     let (environment, declared) = storage_environment(selection, home, RemoteIdentity::User)?;
     let name = volume_named(&environment, &declared, stack, volume).await?;
-    environment.plan_volume_delete(&name, &declared).await
+    let mut plan = environment
+        .plan_volume_delete(&name, &declared, node)
+        .await?;
+    plan.declared = plan.declared || still_located(selection, &name)?;
+    Ok(plan)
+}
+
+/// Whether the checkout still places `name` in a storage location for the
+/// selected environment: the next deployment then creates it again.
+fn still_located(selection: &WorkspaceSelection, name: &VolumeName) -> Result<bool, MmError> {
+    let document = ConfigLoader.load_from(&selection.start)?;
+    let environment = resolve_environment(&document, selection.environment.as_deref())?;
+    Ok(document
+        .config
+        .stacks
+        .get(&name.stack)
+        .and_then(|stack| stack.volume_location(&name.volume, &environment))
+        .is_some())
 }
 
 /// Deletes the shared volume once its plan was reviewed.
 pub(crate) async fn delete_volume(
     selection: &WorkspaceSelection,
     home: Option<&Path>,
-    (stack, volume): (Option<&str>, &str),
+    (stack, volume, node): (Option<&str>, &str, Option<&str>),
     plan_hash: &str,
 ) -> Result<VolumeDeleted, MmError> {
     let (environment, declared) = storage_environment(selection, home, RemoteIdentity::User)?;
     let name = volume_named(&environment, &declared, stack, volume).await?;
-    environment.delete_volume(&name, &declared, plan_hash).await
+    environment
+        .delete_volume(&name, &declared, (plan_hash, node))
+        .await
 }
 
 /// The volume a `delete` names: `stack` and `volume`, or the one volume
@@ -181,22 +360,35 @@ async fn volume_named(
         return Ok(VolumeName::new(stack, volume));
     }
     let report = environment.storage_report(declared, false).await?;
-    let mut named = report
+    let located = report
+        .nodes
+        .iter()
+        .filter_map(|node| node.status.as_ref())
+        .flat_map(|status| &status.locations)
+        .flat_map(|location| &location.volumes)
+        .map(|kept| (kept.stack.as_str(), kept.volume.as_str()));
+    let mut stacks = report
         .volumes
         .iter()
-        .filter(|kept| kept.stored && kept.volume == volume);
-    match (named.next(), named.next()) {
-        (Some(only), None) => Ok(VolumeName::new(&only.stack, &only.volume)),
-        (Some(first), Some(second)) => Err(MmError::Environment {
+        .filter(|kept| kept.stored)
+        .map(|kept| (kept.stack.as_str(), kept.volume.as_str()))
+        .chain(located)
+        .filter(|(_, kept)| *kept == volume)
+        .map(|(stack, _)| stack)
+        .collect::<Vec<_>>();
+    stacks.sort_unstable();
+    stacks.dedup();
+    match stacks.as_slice() {
+        [only] => Ok(VolumeName::new(only, volume)),
+        [first, second, ..] => Err(MmError::Environment {
             message: format!(
-                "stacks {} and {} each keep a shared volume '{volume}'; say which with `--stack`",
-                first.stack, second.stack
+                "stacks {first} and {second} each keep a volume '{volume}'; say which with `--stack`"
             ),
         }),
         _ => Err(MmError::Environment {
             message: format!(
-                "'{}' keeps no shared volume '{volume}' for this environment; `mm target storage status` lists the ones it keeps",
-                report.storage_node
+                "target '{}' keeps no volume '{volume}' for this environment, shared or in a storage location; `mm target storage status` lists the ones it keeps",
+                report.target
             ),
         }),
     }

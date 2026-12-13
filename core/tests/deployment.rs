@@ -4762,7 +4762,7 @@ async fn reviewed_apply_rejects_document_target_runtime_scheduler_and_route_race
         .plan(&changed_target.selection)
         .await?;
     changed_target.targets.stale_fingerprint_at.store(
-        changed_target.targets.resolve_calls.load(Ordering::SeqCst) + 5,
+        changed_target.targets.resolve_calls.load(Ordering::SeqCst) + 4,
         Ordering::SeqCst,
     );
     assert!(matches!(
@@ -4850,7 +4850,7 @@ async fn reviewed_apply_rejects_document_target_runtime_scheduler_and_route_race
         .plan(&changed_routes.selection)
         .await?;
     changed_routes.routes.changed_generation_at.store(
-        changed_routes.routes.route_set_calls.load(Ordering::SeqCst) + 3,
+        changed_routes.routes.route_set_calls.load(Ordering::SeqCst) + 2,
         Ordering::SeqCst,
     );
     assert!(matches!(

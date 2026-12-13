@@ -35,6 +35,7 @@ fn config(
                 networks: Vec::new(),
                 ingress: Default::default(),
                 shared_volumes: Vec::new(),
+                volumes: Default::default(),
                 after: Vec::new(),
                 storage: None,
             },
@@ -71,6 +72,7 @@ fn config(
         hardening: None,
         release_inputs: BTreeMap::new(),
         host_runtimes: None,
+        host_locations: None,
         release: None,
         development: Default::default(),
     }

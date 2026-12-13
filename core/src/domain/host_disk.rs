@@ -81,7 +81,7 @@ impl DiskSpace {
     }
 }
 
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     if bytes >= GIB {
         format!("{}.{} GiB", bytes / GIB, (bytes % GIB) * 10 / GIB)
     } else {

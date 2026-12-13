@@ -23,6 +23,7 @@ mod usage;
 mod waiting;
 
 pub use docker_compose::DockerComposeRuntime;
+pub(crate) use docker_compose::VOLUME_HELPER_IMAGE;
 pub use factory::RuntimeFactory;
 pub use fake::FakeRuntime;
 pub use ingress_verifier::TcpIngressVerifier;

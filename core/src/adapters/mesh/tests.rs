@@ -213,17 +213,8 @@ impl Simulation {
             return fails("Unable to modify interface: No such device");
         };
         match words {
-            ["private-key", path] => {
-                if !std::path::Path::new(path)
-                    .parent()
-                    .is_some_and(|parent| parent.ends_with("wireguard"))
-                {
-                    return fails(&format!("fopen: Permission denied: {path}"));
-                }
-                let Some(key) = std::fs::read_to_string(path)
-                    .ok()
-                    .and_then(|key| public_of(&key))
-                else {
+            ["private-key", "/dev/stdin"] => {
+                let Some(key) = stdin.and_then(public_of) else {
                     return fails("Key is not the correct length or format");
                 };
                 // A new key invalidates every session.
@@ -303,7 +294,9 @@ impl ProcessRunner for SimulatedKernel {
                 None => fails("wg: Key is not the correct length or format"),
             },
             ("wg", ["show", name, field]) => state.show(name, field),
-            ("wg", ["set", name, words @ ..]) => state.set(name, words, stdin.as_deref().map(String::as_str)),
+            ("wg", ["set", name, words @ ..]) => {
+                state.set(name, words, stdin.as_deref().map(String::as_str))
+            }
             other => fails(&format!("unexpected command {other:?}")),
         })
     }
@@ -1074,13 +1067,12 @@ async fn the_private_key_is_in_one_file_and_nowhere_else() -> TestResult {
             );
         }
     }
-    let key_file = host.directory.path().join("wireguard/mm0.key");
     assert!(
-        shown.iter().any(|command| {
-            command == &format!("wg set mm0 private-key {}", key_file.display())
-        })
+        shown
+            .iter()
+            .any(|command| command == "wg set mm0 private-key /dev/stdin")
     );
-    assert!(!key_file.exists());
+    assert!(!host.directory.path().join("wireguard/mm0.key").exists());
     assert!(shown.iter().all(|command| !command.contains("dump")));
     Ok(())
 }

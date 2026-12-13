@@ -6,6 +6,53 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-12
+
+Remote protocol: 1. Additive: `mm` 0.2.3 works with hosts on earlier
+versions, and refuses only to plan a volume in a storage location for a host
+whose `mmd` is older than 0.2.3.
+
+### Added
+
+- Storage locations: a host declares places for named volumes besides the
+  engine's volume directory, such as a second disk, under
+  `storage.locations` in `/etc/mm/host.yaml` (`path`, and `require-mount`,
+  on unless set to `false`). A project places a stack's top-level Compose
+  volume there by name with `stacks.<stack>.volumes.<volume>.location`, for
+  every remote environment or per environment; the Compose file keeps the
+  plain named volume and never names a host path (#150).
+  - `mmd` keeps each volume in
+    `<location>/<project id>/<environment>/<stack>/<volume>`, creates the
+    directory before the stack starts, and refuses the plan when the host
+    does not declare the location, when its path leads into the engines' or
+    mm's own state, or when a location that requires a mount is not
+    mounted. It checks the mount again before anything starts.
+  - A container whose location's disk is not mounted at boot fails to start
+    instead of writing to the disk below; `mmd` starts it once the location
+    is mounted.
+  - `mm target storage status` and the MCP `mm_read` `storage` kind show each
+    host's locations: whether each is mounted, its free space, and the
+    environment's volumes in it with their sizes. They now work on a target
+    that names one host. `mm target storage delete` deletes a located
+    volume's directory (`--node` picks the node on a cluster).
+  - `mm config validate` checks the volumes a location names, and
+    `--host-policy` checks that the host declares each location.
+  - A client refuses to plan a located volume for a host whose `mmd` is older
+    than 0.2.3, which would keep the volume in the engine's default place.
+
+### Fixed
+
+- A cluster node that reboots joins the mesh again: `mm-mesh.service` passes
+  the node's WireGuard private key to `wg set` over standard input instead of
+  writing it to `/etc/wireguard`, which the unit's `ProtectSystem=strict`
+  keeps read-only, so `mmd mesh up` failed on every boot and rollouts waited
+  on the node until they timed out.
+- A start-first replacement on a cluster node that holds no cluster network
+  no longer waits forever for the other nodes to confirm that the old
+  container left their answers: no node answers with its containers, so the
+  leave is confirmed at once. Before, the second deployment of a service
+  placed on several nodes hung on such clusters.
+
 ## [0.2.2] - 2026-12-10
 
 Remote protocol: 1.

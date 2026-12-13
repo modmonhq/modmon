@@ -161,3 +161,16 @@ pub(super) fn node_volumes(
         local: storage.is_local(),
     })
 }
+
+/// The stack's shared volumes that a service of this node mounts.
+pub(super) fn of_stack(
+    document: &ConfigDocument,
+    environment: &str,
+    stack_name: &str,
+    sources: &[CompiledComposeSource],
+) -> Result<NodeVolumes, MmError> {
+    match document.config.stacks.get(stack_name) {
+        Some(stack) => node_volumes(document, environment, stack_name, stack, sources),
+        None => Ok(NodeVolumes::default()),
+    }
+}

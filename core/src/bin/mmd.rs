@@ -517,6 +517,9 @@ async fn run(
     // Next to it: the keeper that starts containers which could not start
     // while the cluster's storage node was away.
     let keeper = mm::composition::storage_keeper(&config);
+    // And the one that starts containers which could not start while a
+    // storage location's disk was not mounted.
+    let locations = mm::composition::location_keeper(&config);
     let engine = config.host_runtime();
     // And the keepers of containers that leave and of the ingress proxy.
     // What they kept on disk holds before anyone is answered: a leaving
@@ -558,7 +561,9 @@ async fn run(
     // the resolver's thread too before it reports the daemon alive.
     let resolving = mm::adapters::own_runtime::OwnRuntime::start("mm-names")?;
     resolving.spawn(names.run());
-    mm::adapters::own_runtime::OwnRuntime::start("mm-storage")?.spawn(keeper.run());
+    let storage = mm::adapters::own_runtime::OwnRuntime::start("mm-storage")?;
+    storage.spawn(keeper.run());
+    storage.spawn(locations.run());
     let keepers = mm::adapters::own_runtime::OwnRuntime::start("mm-ingress")?;
     keepers.spawn(leaving.run());
     keepers.spawn(ingress.run());

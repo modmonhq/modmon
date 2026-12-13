@@ -45,7 +45,6 @@ pub struct WireguardMeshHost {
     store: MeshStore,
     legacy: LegacyMesh,
     kernel: Kernel,
-    key_directory: PathBuf,
 }
 
 impl std::fmt::Debug for WireguardMeshHost {
@@ -82,7 +81,6 @@ impl WireguardMeshHost {
                 state_root.join("networks"),
             ),
             store: MeshStore::new(state_root.join("mesh")),
-            key_directory: legacy_directory.clone(),
             legacy: LegacyMesh::new(legacy_directory),
             kernel: Kernel::new(process),
         }
@@ -172,9 +170,7 @@ impl WireguardMeshHost {
         };
         if self.kernel.public_key(interface).await?.as_deref() != Some(own_key.as_str()) {
             let private_key = self.node_private_key()?;
-            self.kernel
-                .set_private_key(&self.key_directory, interface, &private_key)
-                .await?;
+            self.kernel.set_private_key(interface, &private_key).await?;
             actions.push("set the node's key on the interface".to_owned());
         }
         if self.kernel.listen_port(interface).await? != desired.port {
@@ -553,7 +549,7 @@ impl MeshHost for WireguardMeshHost {
         if self.kernel.link(MESH_INTERFACE).await?.is_some() {
             let private_key = self.node_private_key()?;
             self.kernel
-                .set_private_key(&self.key_directory, MESH_INTERFACE, &private_key)
+                .set_private_key(MESH_INTERFACE, &private_key)
                 .await?;
         }
         Ok(pending)

@@ -131,6 +131,7 @@ pub(super) fn with_project_files(
             &document.config,
             environment,
         ))
+        .requiring_mmd(located_volumes(document, environment))
         .with_template_defaults(crate::app::template_defaulted_secrets(
             document,
             environment,
@@ -161,4 +162,24 @@ fn compose_wait(document: &crate::domain::config::ConfigDocument) -> std::time::
         })
         .max()
         .unwrap_or_default()
+}
+
+/// The first volume `environment` keeps in a storage location, which an
+/// `mmd` before 0.2.3 would leave in the engine's default place.
+fn located_volumes(
+    document: &crate::domain::config::ConfigDocument,
+    environment: &str,
+) -> Option<(&'static str, String)> {
+    document.config.stacks.iter().find_map(|(stack_name, stack)| {
+        stack.volumes.keys().find_map(|volume| {
+            stack.volume_location(volume, environment).map(|location| {
+                (
+                    "0.2.3",
+                    format!(
+                        "stacks.{stack_name}.volumes.{volume} keeps the volume in storage location '{location}'"
+                    ),
+                )
+            })
+        })
+    })
 }

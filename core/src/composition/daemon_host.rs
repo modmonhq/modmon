@@ -140,6 +140,8 @@ impl DaemonUseCaseAdapter {
         selection.host_values = true;
         selection.host_runtimes =
             super::super::runtimes::host_runtimes(self.host_policy.as_deref())?.map(Arc::new);
+        selection.host_locations =
+            super::super::runtimes::host_locations(self.host_policy.as_deref())?.map(Arc::new);
         // Rootful Podman gives each service user ids of its own that mm
         // chooses, so that files mm hands over are the container's.
         if scope.runtime == RuntimeKind::PodmanCompose {

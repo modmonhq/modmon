@@ -111,6 +111,7 @@ use placement::{
 };
 mod manifest;
 use manifest::*;
+mod located_volumes;
 mod shared_volumes;
 pub(crate) use shared_volumes::volume_users;
 pub(crate) use user_namespace::{

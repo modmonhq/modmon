@@ -145,6 +145,11 @@ pub struct MmConfig {
     #[serde(skip)]
     #[schemars(skip)]
     pub host_runtimes: Option<crate::domain::hardening::HostRuntimes>,
+    /// Never read from a file. `mmd` sets it to the storage locations its
+    /// host policy declares, as it found them.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub host_locations: Option<crate::domain::storage_location::HostLocations>,
     /// Never read from a file: the release a deployment plans, which `MM.`
     /// and `RELEASE.` keys read.
     #[serde(skip)]

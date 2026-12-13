@@ -111,6 +111,9 @@ struct State {
     networks: Option<NodeNetworks>,
     /// Whether the stored state and the engine were read at least once.
     looked: bool,
+    /// Whether the last look found that this host holds no cluster network,
+    /// so no node answers with its containers.
+    without_networks: bool,
     mesh_address: Option<Ipv4Addr>,
     local: NodeRecords,
     /// How many looks in a row could not list the engine's containers.
@@ -350,6 +353,7 @@ impl NameResolver {
             let leaves = std::mem::take(&mut state.leaves);
             *state = State::default();
             state.leaves = leaves;
+            state.without_networks = true;
             return false;
         };
         // A bridge the engine created again gets its settings back before

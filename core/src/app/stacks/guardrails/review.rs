@@ -77,6 +77,14 @@ pub fn remote_guardrail_diagnostics(
                 ),
             });
         }
+        if let Some((path, policy)) = policy {
+            diagnostics.extend(crate::app::config_validation::location_diagnostics(
+                document,
+                environment,
+                path,
+                policy,
+            ));
+        }
     }
     Ok(diagnostics)
 }

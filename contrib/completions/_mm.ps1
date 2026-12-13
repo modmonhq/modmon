@@ -5391,8 +5391,8 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             [CompletionResult]::new('-V', '-V ', [CompletionResultType]::ParameterName, 'Print version')
             [CompletionResult]::new('--version', '--version', [CompletionResultType]::ParameterName, 'Print version')
-            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Exits 3 when a node does not answer or cannot reach the storage node')
-            [CompletionResult]::new('delete', 'delete', [CompletionResultType]::ParameterValue, 'Delete a shared volume''s files from the storage node. Without --plan this prints what would be removed. Refused while a container on any node uses the volume. This is the only command that removes shared data: taking a volume out of `shared-volumes` keeps it')
+            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Then each host''s storage locations: whether each is mounted, its free space, and the environment''s volumes in it. Exits 3 when a node does not answer, cannot reach the storage node, or has a location in use that it cannot use')
+            [CompletionResult]::new('delete', 'delete', [CompletionResultType]::ParameterValue, 'Delete a shared volume''s files from the storage node, or a volume''s directory from a host''s storage location. Without --plan this prints what would be removed. Refused while a container uses the volume. This is the only command that removes this data: taking a volume out of `shared-volumes` or `volumes:` keeps it')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
             break
         }
@@ -5412,6 +5412,7 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
         }
         'mm;target;storage;delete' {
             [CompletionResult]::new('--stack', '--stack', [CompletionResultType]::ParameterName, 'The stack the volume belongs to, when more than one stack keeps a volume of this name')
+            [CompletionResult]::new('--node', '--node', [CompletionResultType]::ParameterName, 'The node whose storage location keeps the volume, when more than one node of a cluster keeps one of this name')
             [CompletionResult]::new('--plan', '--plan', [CompletionResultType]::ParameterName, 'Delete what the plan with this hash showed, as printed without --plan')
             [CompletionResult]::new('--root', '--root', [CompletionResultType]::ParameterName, 'Project root or a path inside the project')
             [CompletionResult]::new('-e', '-e', [CompletionResultType]::ParameterName, 'Environment to operate on (overrides MM_ENVIRONMENT and default-environment)')
@@ -5428,8 +5429,8 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             break
         }
         'mm;target;storage;help' {
-            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Exits 3 when a node does not answer or cannot reach the storage node')
-            [CompletionResult]::new('delete', 'delete', [CompletionResultType]::ParameterValue, 'Delete a shared volume''s files from the storage node. Without --plan this prints what would be removed. Refused while a container on any node uses the volume. This is the only command that removes shared data: taking a volume out of `shared-volumes` keeps it')
+            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Then each host''s storage locations: whether each is mounted, its free space, and the environment''s volumes in it. Exits 3 when a node does not answer, cannot reach the storage node, or has a location in use that it cannot use')
+            [CompletionResult]::new('delete', 'delete', [CompletionResultType]::ParameterValue, 'Delete a shared volume''s files from the storage node, or a volume''s directory from a host''s storage location. Without --plan this prints what would be removed. Refused while a container uses the volume. This is the only command that removes this data: taking a volume out of `shared-volumes` or `volumes:` keeps it')
             [CompletionResult]::new('help', 'help', [CompletionResultType]::ParameterValue, 'Print this message or the help of the given subcommand(s)')
             break
         }
@@ -5967,8 +5968,8 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             break
         }
         'mm;target;help;storage' {
-            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Exits 3 when a node does not answer or cannot reach the storage node')
-            [CompletionResult]::new('delete', 'delete', [CompletionResultType]::ParameterValue, 'Delete a shared volume''s files from the storage node. Without --plan this prints what would be removed. Refused while a container on any node uses the volume. This is the only command that removes shared data: taking a volume out of `shared-volumes` keeps it')
+            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Then each host''s storage locations: whether each is mounted, its free space, and the environment''s volumes in it. Exits 3 when a node does not answer, cannot reach the storage node, or has a location in use that it cannot use')
+            [CompletionResult]::new('delete', 'delete', [CompletionResultType]::ParameterValue, 'Delete a shared volume''s files from the storage node, or a volume''s directory from a host''s storage location. Without --plan this prints what would be removed. Refused while a container uses the volume. This is the only command that removes this data: taking a volume out of `shared-volumes` or `volumes:` keeps it')
             break
         }
         'mm;target;help;storage;status' {
@@ -7237,8 +7238,8 @@ Register-ArgumentCompleter -Native -CommandName 'mm' -ScriptBlock {
             break
         }
         'mm;help;target;storage' {
-            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Exits 3 when a node does not answer or cannot reach the storage node')
-            [CompletionResult]::new('delete', 'delete', [CompletionResultType]::ParameterValue, 'Delete a shared volume''s files from the storage node. Without --plan this prints what would be removed. Refused while a container on any node uses the volume. This is the only command that removes shared data: taking a volume out of `shared-volumes` keeps it')
+            [CompletionResult]::new('status', 'status', [CompletionResultType]::ParameterValue, 'Show the node that keeps shared volumes, each volume with its size and the nodes that have it mounted, and whether every node reaches the storage node. Also lists volumes that are no longer in the configuration and still have files. Then each host''s storage locations: whether each is mounted, its free space, and the environment''s volumes in it. Exits 3 when a node does not answer, cannot reach the storage node, or has a location in use that it cannot use')
+            [CompletionResult]::new('delete', 'delete', [CompletionResultType]::ParameterValue, 'Delete a shared volume''s files from the storage node, or a volume''s directory from a host''s storage location. Without --plan this prints what would be removed. Refused while a container uses the volume. This is the only command that removes this data: taking a volume out of `shared-volumes` or `volumes:` keeps it')
             break
         }
         'mm;help;target;storage;status' {

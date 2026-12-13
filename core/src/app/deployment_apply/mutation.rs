@@ -98,7 +98,8 @@ impl DeploymentService {
     }
 
     /// What every stack needs before its first container starts: the
-    /// networks, the kept volumes, and the target's ingress.
+    /// networks, the kept volumes, the volumes' directories in the host's
+    /// storage locations, and the target's ingress.
     pub(super) async fn prepare_workloads(
         &self,
         plan: &DeploymentPlan,
@@ -106,6 +107,11 @@ impl DeploymentService {
     ) -> Result<(), MmError> {
         self.ensure_managed_networks(target, plan).await?;
         self.ensure_preserved_volumes(target, plan).await?;
+        for stack in &plan.stacks {
+            for volume in &stack.artifact.manifest.located_volumes {
+                self.ports.runtime.prepare_located_volume(volume).await?;
+            }
+        }
         if let Some(ingress) = &plan.static_ingress {
             self.prepare_ingress(target, ingress).await?;
             let ingress_target = ingress_runtime_target(plan, target, ingress);

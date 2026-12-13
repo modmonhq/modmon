@@ -43,6 +43,7 @@ fn host() -> HostPolicy {
         exposed_runtime: None,
         metrics: None,
         keep_commits: None,
+        storage: Default::default(),
     }
 }
 

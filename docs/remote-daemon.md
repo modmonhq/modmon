@@ -186,6 +186,10 @@ projects:
 - **`keep-commits`**, at the top of the file, is how many of each
   environment's recent commit trees stay besides the ones a deployment needs;
   3 by default. See [keep the host's disk from filling](#keep-the-hosts-disk-from-filling).
+- **`storage`**, at the top of the file, declares storage locations: places
+  besides the engine's volume directory, such as a second disk, where a
+  project may put a named volume by the location's name. See
+  [keep volumes on another disk](#keep-volumes-on-another-disk).
 - **`runtimes`** and **`exposed-runtime`**, at the top of the file, say which
   OCI runtimes a service may name and which one the host runs everything
   under that is reachable from outside. Without them a service that sets
@@ -1121,6 +1125,123 @@ On a full disk, reads keep working: `mm service status`, `mm service logs`,
 `mm target nodes`, `mm doctor`, and the MCP reads are answered even when `mmd`
 cannot write its request journal or audit log. Commands that change the host,
 `mm exec` among them, are refused until there is space again.
+
+### Keep volumes on another disk
+
+A named volume lives where the container engine keeps volumes, on the root
+disk unless the engine was moved. To keep a volume on a second disk, a
+larger or colder one, the host declares the disk as a storage location and
+the project places the volume there by the location's name. The project
+never names a path, so the same repository deploys to hosts that mount their
+disks in different places.
+
+**On the host**, mount the disk (with `nofail` in `/etc/fstab`, so the host
+still boots without it) and declare it in `/etc/mm/host.yaml`:
+
+```yaml
+storage:
+  locations:
+    bulk:
+      path: /mnt/bulk # the disk's mount point
+```
+
+Then run `mmd access validate` and `systemctl restart mmd.service`. `mm
+target setup` keeps the section when it rewrites the file. A location name
+is lowercase letters, digits, and `-`. A location's path cannot be `/`, hold
+or be inside the engines' or mm's own state (`/var/lib/docker`,
+`/var/lib/containers`, `/var/lib/mm`, `/etc/mm`, `/run`, and the like) or
+`/proc`, `/sys`, or `/dev`, and two locations cannot overlap; `mmd` checks
+this again after it resolves symlinks.
+
+`require-mount` is on unless you set it to `false`: while nothing is mounted
+at the path, the host refuses every plan that uses the location, so a disk
+that failed to mount never fills the root disk. Set `require-mount: false`
+only for a location that is a plain directory.
+
+**In the project**, place the volume under its stack. The Compose file keeps
+the plain named volume:
+
+```yaml
+# compose.yaml
+services:
+  db:
+    image: postgres:17
+    volumes: ["db-data:/var/lib/postgresql/data"]
+volumes:
+  db-data: {}
+```
+
+```yaml
+# .config/mm.yaml
+stacks:
+  app:
+    files: [compose.yaml]
+    volumes:
+      db-data:
+        location: bulk # every environment on a remote target
+```
+
+To place it only in some environments, map them:
+`location: {production: bulk}`. Environments the map leaves out, and every
+environment that runs on this machine, keep the volume where the engine
+keeps volumes, so local development needs no second disk.
+
+`mm deploy plan` lists each placed volume:
+
+```text
+    volume: db-data in storage location 'bulk' (/mnt/bulk/019c527b-…/production/app/db-data)
+```
+
+Each volume is its own directory,
+`<path>/<project id>/<environment>/<stack>/<volume>`, which `mmd` creates
+before the stack starts, with mode `0755` and owned by root. A container
+writes to it the way it writes to an ordinary volume: on Docker the image's
+files at the mount point are copied into a new, empty volume and its owner
+set to theirs, so an image such as `postgres` that runs as its own user
+works unchanged. On SELinux hosts, label the location's path so containers
+may write to it, for example
+`semanage fcontext -a -t container_file_t '/mnt/bulk(/.*)?' && restorecon -R /mnt/bulk`.
+
+**Refusals.** The plan is refused with `MM_STORAGE_LOCATION` when the host
+does not declare the location (the message lists the ones it does), when
+the location's path does not exist or leads somewhere a location cannot be,
+or when it is not mounted and `require-mount` is on. `mm config validate`
+checks the placement without a host: the volume must be a top-level volume
+of the stack's Compose files, without `external`, `name`, `driver`, or
+`driver_opts`, and not in `shared-volumes`. `mm config validate --for-remote
+--host-policy FILE` also checks that the host declares every location the
+environment uses. Every host that runs a placed volume needs `mmd` 0.2.3 or
+later; `mm` refuses to plan for an older one and says to upgrade it with
+`mm target setup plan --upgrade`.
+
+**When the disk is missing at boot.** A volume's directory is on the disk,
+so while the disk is not mounted the directory does not exist and the
+engine cannot start a container that uses it: nothing is written to the
+root disk below the mount point. The container waits, `mm target storage
+status` shows the location as not mounted, and new plans are refused. Mount
+the disk and `mmd` starts the waiting containers within about 20 seconds.
+
+**See where volumes are and how full the disks are.** `mm target storage
+status` lists, for every node, each location: whether it is mounted, its
+free and total space, and this environment's volumes in it with their size.
+It reports `MM_STORAGE_LOCATION` when a location that holds volumes is not
+usable and `MM_STORAGE_LOCATION_FULL` when one is nearly full. The MCP tool
+`mm_read` with kind `storage` returns the same report.
+
+**Delete a volume.** Stop using it first: remove it from the Compose file and
+the stack's `volumes`, and deploy. Then:
+
+```sh
+mm -e production target storage delete db-data
+```
+
+shows what would be deleted and the plan hash; run it again with `--plan
+HASH --yes` to delete the engine's volume and the directory with every file
+in it. On a cluster where several nodes keep a volume of that name, pass
+`--node NAME`. `mm` refuses while a container on the node still uses the
+volume. mm keeps no copy: back the directory up first if you need its files.
+Because each volume is a plain directory on the disk, any file-level backup
+of the location's path covers it.
 
 ### Deploy from CI
 

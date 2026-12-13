@@ -1710,3 +1710,58 @@ async fn the_ingress_keeper_starts_a_proxy_container_that_is_gone() -> TestResul
     );
     Ok(())
 }
+
+/// A host that holds no cluster network.
+struct NoNetworks;
+
+#[async_trait]
+impl ClusterNetworkHost for NoNetworks {
+    fn stored(&self) -> Result<Option<NodeNetworks>, MmError> {
+        Ok(None)
+    }
+    fn store(&self, _desired: &NodeNetworks) -> Result<bool, MmError> {
+        unsupported()
+    }
+    fn resolver_files(&self) -> std::path::PathBuf {
+        std::path::PathBuf::new()
+    }
+    async fn converge(&self) -> Result<(), MmError> {
+        unsupported()
+    }
+    async fn up(&self, _before_engine: bool) -> Result<MeshApplied, MmError> {
+        unsupported()
+    }
+    async fn drift(&self) -> Result<Vec<NetworkDrift>, MmError> {
+        unsupported()
+    }
+    async fn leave(&self) -> Result<MeshApplied, MmError> {
+        unsupported()
+    }
+}
+
+/// On a cluster node without cluster networks no node answers with its
+/// containers, so a start-first replacement's leave is confirmed at once
+/// instead of waiting for peers it never asks.
+#[tokio::test]
+async fn a_leave_on_a_node_without_cluster_networks_is_confirmed_at_once() -> TestResult {
+    let directory = temp_dirs::tempdir()?;
+    let resolv_conf = directory.path().join("resolv.conf");
+    std::fs::write(&resolv_conf, format!("search .\nnameserver {UPSTREAM}\n"))?;
+    let options = ResolverOptions {
+        lookup_port: free_port(GATEWAY_A).await?,
+        exchange_port: free_port(MESH_A).await?,
+        upstream_port: free_port(UPSTREAM).await?,
+        resolv_conf,
+        address_patience: Duration::from_secs(30),
+    };
+    let node = NameResolver::with_options(
+        Arc::new(NoNetworks),
+        Arc::new(Mesh(mesh(MESH_A, "b", MESH_B))),
+        Engine::new(vec![container("web-1", "web", API_A, Health::Healthy)]),
+        options,
+    );
+    tokio::spawn(node.clone().run());
+    node.mark_leaving(&["web-1-id".to_owned()]);
+    eventually(|| node.leave_confirmed("web-1-id"), "the confirmation").await?;
+    Ok(())
+}

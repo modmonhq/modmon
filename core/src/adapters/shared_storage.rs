@@ -42,7 +42,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const SEARCH_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 /// How long counting the files of an environment's volumes may take for
 /// one status. A volume that is not done by then reports what was counted.
-const COUNT_BUDGET: Duration = Duration::from_secs(3);
+pub(crate) const COUNT_BUDGET: Duration = Duration::from_secs(3);
 /// What a directory mm creates for a volume is: readable and searchable by
 /// every user of a container, writable by root, like a new engine volume.
 const DIRECTORY_MODE: u32 = 0o755;
@@ -99,15 +99,15 @@ fn failed(program: &str, arguments: &[&str], output: &CommandOutput) -> MmError 
 
 /// What a walk over one volume's directory counted.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Counted {
-    bytes: u64,
-    files: u64,
-    complete: bool,
+pub(crate) struct Counted {
+    pub(crate) bytes: u64,
+    pub(crate) files: u64,
+    pub(crate) complete: bool,
 }
 
 /// The disk space and number of files below `directory`, until `deadline`.
 /// Links are counted, never followed.
-fn count(directory: &Path, deadline: Instant) -> Counted {
+pub(crate) fn count(directory: &Path, deadline: Instant) -> Counted {
     let mut counted = Counted {
         complete: true,
         ..Counted::default()
@@ -151,7 +151,7 @@ fn own_group(path: &Path) -> Result<(), MmError> {
 }
 
 /// The directories directly below `directory`, by name; a link is not one.
-fn subdirectories(directory: &Path) -> Result<Vec<(String, PathBuf)>, MmError> {
+pub(crate) fn subdirectories(directory: &Path) -> Result<Vec<(String, PathBuf)>, MmError> {
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

@@ -32,6 +32,7 @@ fn manifest() -> StackArtifactManifest {
         low_ports: Vec::new(),
         host_network: Vec::new(),
         masked_paths: Vec::new(),
+        located_volumes: Vec::new(),
         artifact_hash: String::new(),
     }
 }

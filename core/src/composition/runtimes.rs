@@ -18,6 +18,20 @@ pub(super) fn host_runtimes(path: Option<&Path>) -> Result<Option<HostRuntimes>,
     Ok(Some(policy.host_runtimes()))
 }
 
+/// The storage locations the host policy at `path` declares, as this host
+/// finds them now; `None` where no policy applies.
+pub(super) fn host_locations(
+    path: Option<&Path>,
+) -> Result<Option<crate::domain::storage_location::HostLocations>, MmError> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let (policy, _) = crate::adapters::remote::load_host_policy(path)?;
+    Ok(Some(crate::adapters::storage_location::inspect_locations(
+        &policy,
+    )))
+}
+
 /// Tries each runtime the host policy at `path` offers on the `runtime`
 /// engine, all at once.
 pub(super) async fn check(

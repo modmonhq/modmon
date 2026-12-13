@@ -196,7 +196,7 @@ async fn a_runtime_podman_cannot_resolve_is_named_before_any_container_runs() ->
         "{commands:?}"
     );
     assert!(
-        commands[1].ends_with("run --rm --runtime crun --network none hello-world"),
+        commands[1].ends_with("--runtime crun run --rm --network none hello-world"),
         "{commands:?}"
     );
 

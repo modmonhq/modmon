@@ -75,6 +75,10 @@ pub struct StorageNodeStatus {
     pub free_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_bytes: Option<u64>,
+    /// The storage locations the host's policy declares, and the
+    /// environment's volumes in each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locations: Vec<crate::domain::storage_location::LocationStatus>,
 }
 
 /// The shared volumes of `project` in `environment` that a host has
@@ -304,6 +308,14 @@ pub fn storage_diagnostics(report: &StorageReport) -> Vec<Diagnostic> {
             );
             continue;
         };
+        problems.extend(crate::domain::storage_location::location_diagnostics(
+            &node.name,
+            &status.locations,
+        ));
+        // A target that names one host has no storage node.
+        if storage.is_empty() {
+            continue;
+        }
         if status.serves && status.exported == Some(false) {
             problems.push(
                 Diagnostic::error(

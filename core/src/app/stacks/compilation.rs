@@ -165,7 +165,9 @@ fn compile_one_stack(
     )?;
     require_deployment_images(document, &services)?;
     let restart_defaults = services_without_restart(document, stack_name, &source_files)?;
-    let shared = shared_volumes_of(document, environment, stack_name, &source_files)?;
+    let shared = super::shared_volumes::of_stack(document, environment, stack_name, &source_files)?;
+    let located =
+        super::located_volumes::of_stack(document, environment, stack_name, &source_files)?;
     let stack_host = context
         .host
         .stack(stack_name, &services, &source_files, &shared)?;
@@ -200,6 +202,7 @@ fn compile_one_stack(
         networks,
         restart_defaults,
         shared,
+        located,
         host: stack_host,
         host_network,
         start_probes,
@@ -231,21 +234,6 @@ impl PlacementNotes {
                 .iter()
                 .map(|(service, ids)| ((stack.to_owned(), service.clone()), *ids)),
         );
-    }
-}
-
-/// The stack's shared volumes that a service of this node mounts.
-fn shared_volumes_of(
-    document: &ConfigDocument,
-    environment: &str,
-    stack_name: &str,
-    sources: &[CompiledComposeSource],
-) -> Result<super::shared_volumes::NodeVolumes, MmError> {
-    match document.config.stacks.get(stack_name) {
-        Some(stack) => {
-            super::shared_volumes::node_volumes(document, environment, stack_name, stack, sources)
-        }
-        None => Ok(super::shared_volumes::NodeVolumes::default()),
     }
 }
 
@@ -423,6 +411,7 @@ struct StackArtifactInput<'a> {
     restart_defaults: BTreeSet<String>,
     /// The stack's shared volumes on this node.
     shared: super::shared_volumes::NodeVolumes,
+    located: Vec<crate::domain::storage_location::LocatedVolume>,
     host: super::user_namespace::StackHost,
     host_network: super::host_network::HostNetworkServices,
     start_probes: bool,
@@ -455,6 +444,7 @@ fn finish_stack_artifact(input: StackArtifactInput<'_>) -> Result<CompiledStackA
         source_files: &input.source_files,
         restart_defaults: &input.restart_defaults,
         shared: &input.shared,
+        located: &input.located,
         security: &security.overlay,
         config_files: &input.host.config_files,
         user_ids: &input.host.user_ids,
@@ -489,6 +479,7 @@ fn finish_stack_artifact(input: StackArtifactInput<'_>) -> Result<CompiledStackA
         low_ports: input.host.low_ports.iter().cloned().collect(),
         host_network: input.host_network.uses,
         masked_paths: overlay.masked_paths,
+        located_volumes: input.located,
         artifact_hash: String::new(),
     };
     manifest.artifact_hash = manifest
