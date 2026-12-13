@@ -80,6 +80,7 @@ struct Walk<'a> {
     plan_hash: &'a str,
     nodes: &'a [&'a RemoteNode],
     rollout: &'a ClusterRollout,
+    tunnel_replicas: Option<u16>,
     progress: NodeProgress<'a>,
     /// The nodes that began, in the order they did.
     begun: Vec<usize>,
@@ -93,7 +94,7 @@ impl RemoteEnvironment {
         &self,
         plan_hash: &str,
         nodes: &[&RemoteNode],
-        (rollout, storage): (&ClusterRollout, Option<&SealedStorage>),
+        (rollout, storage, tunnel_replicas): (&ClusterRollout, Option<&SealedStorage>, Option<u16>),
         progress: NodeProgress<'_>,
     ) -> Result<Vec<Outcome>, MmError> {
         self.hold_all(plan_hash, nodes).await?;
@@ -111,6 +112,7 @@ impl RemoteEnvironment {
                 plan_hash,
                 nodes,
                 rollout,
+                tunnel_replicas,
                 progress,
                 begun: Vec::new(),
             };
@@ -523,8 +525,8 @@ impl Walk<'_> {
 
     /// Every stack is healthy on every node. First every node the plan
     /// gives no stack begins, all at once, so that nothing is final while a
-    /// node can still refuse; then every node at once removes what it no
-    /// longer runs and records the deployment. A node whose finish fails
+    /// node can still refuse; then nodes remove what they no longer run
+    /// and record the deployment. A node whose finish fails
     /// undoes its own part; the others may have finished already.
     async fn finish(&mut self, outcomes: &mut [Outcome]) -> Option<Fault> {
         let _phase = crate::app::timing::phase("rollout.finish");
@@ -558,14 +560,30 @@ impl Walk<'_> {
             stopped.code = Some(error.code().to_owned());
             return Some(stopped);
         }
-        for index in 0..self.nodes.len() {
-            self.say(index, ProgressStep::Finishing);
-        }
-        let finished = join_all(
-            (0..self.nodes.len())
-                .map(|index| self.step(index, RolloutStep::Finish, self.undo_patience())),
-        )
-        .await;
+        let finished = if let Some(replicas) = self.tunnel_replicas {
+            // Finish publishes the tunnel and waits for its connectors.
+            // Leave every later node serving the old token until then.
+            let mut answers = Vec::new();
+            let patience = self
+                .undo_patience()
+                .saturating_add(Duration::from_secs(2 * 120 * u64::from(replicas)));
+            for index in 0..self.nodes.len() {
+                self.say(index, ProgressStep::Finishing);
+                let answer = self.step(index, RolloutStep::Finish, patience).await;
+                let done = matches!(answer, Ok(RolloutAnswer::Finished(_)));
+                answers.push(answer);
+                if !done {
+                    break;
+                }
+            }
+            answers
+        } else {
+            join_all((0..self.nodes.len()).map(|index| {
+                self.say(index, ProgressStep::Finishing);
+                self.step(index, RolloutStep::Finish, self.undo_patience())
+            }))
+            .await
+        };
         let mut stopped = None;
         for (index, finished) in finished.into_iter().enumerate() {
             match finished {

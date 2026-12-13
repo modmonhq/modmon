@@ -307,7 +307,11 @@ impl RemoteEnvironment {
             .roll_out(
                 plan_hash,
                 &reviewed.nodes,
-                (&rollout, reviewed.storage.as_ref()),
+                (
+                    &rollout,
+                    reviewed.storage.as_ref(),
+                    reviewed.tunnel_replicas,
+                ),
                 progress,
             )
             .await?;
@@ -522,6 +526,10 @@ impl RemoteEnvironment {
             skipped: seal.skipped,
             rollout: seal.rollout,
             storage: seal.storage,
+            tunnel_replicas: seal
+                .ingress
+                .and_then(|ingress| ingress.tunnel)
+                .map(|tunnel| tunnel.replicas),
         })
     }
 
@@ -585,6 +593,7 @@ pub(super) struct Reviewed<'a> {
     pub rollout: Option<ClusterRollout>,
     /// The plan's shared volumes, when it has any.
     pub storage: Option<SealedStorage>,
+    pub tunnel_replicas: Option<u16>,
 }
 
 /// Applies each node's section in declared order and stops at the first
