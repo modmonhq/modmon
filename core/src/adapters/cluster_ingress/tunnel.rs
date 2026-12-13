@@ -44,17 +44,7 @@ pub fn write_connector_files(
     let config = connector_config(&routes.routes).map_err(|message| MmError::State { message })?;
     write_whole(&own.join(CONNECTOR_CONFIG), config.as_bytes(), 0o400)?;
     write_whole(&own.join(CONNECTOR_TOKEN), token.trim_ascii(), 0o400)?;
-    if let Some(user) = options.connector_user {
-        for path in [own.join(CONNECTOR_CONFIG), own.join(CONNECTOR_TOKEN), own] {
-            std::os::unix::fs::chown(&path, Some(user), Some(user)).map_err(|source| {
-                MmError::Io {
-                    context: format!("giving {} to the tunnel connector's user", path.display()),
-                    source,
-                }
-            })?;
-        }
-    }
-    Ok(())
+    options.ensure_connector_access(table)
 }
 
 /// Takes away the files of every connector no table has a tunnel for.
@@ -126,6 +116,37 @@ pub async fn ready_connections(port: u16) -> Option<u32> {
 type Held = (Option<Vec<u8>>, Option<Vec<u8>>);
 
 impl IngressKeeper {
+    pub(super) async fn connector_failure(&self, table: &str, container: &str) -> String {
+        let fallback = || format!("check {}", self.options.connector_log(table));
+        let Ok(Some(token)) = held_token(&self.options.root, table) else {
+            return fallback();
+        };
+        let Ok(token) = std::str::from_utf8(token.trim_ascii()) else {
+            return fallback();
+        };
+        if token.is_empty() {
+            return fallback();
+        }
+        let Ok(output) = crate::adapters::node_files::engine(
+            self.process.as_ref(),
+            self.options.engine,
+            &["logs", "--tail", "1", container],
+            Duration::from_secs(5),
+        )
+        .await
+        else {
+            return fallback();
+        };
+        if !output.success() || output.truncated {
+            return fallback();
+        }
+        [output.stderr.as_str(), output.stdout.as_str()]
+            .into_iter()
+            .find_map(|stream| stream.trim().lines().next_back())
+            .map(|line| safe_reason(line, token))
+            .unwrap_or_else(fallback)
+    }
+
     /// `routes` with the metrics port and token generation of its tunnel,
     /// and the token the node holds now.
     pub(super) fn with_tunnel(
@@ -240,10 +261,12 @@ impl IngressKeeper {
                 return Ok(());
             }
             if tokio::time::Instant::now() >= deadline {
+                let container = format!("mm-ingress-{}-1", connector_service(table));
+                let reason = self.connector_failure(table, &container).await;
                 return Err(MmError::Remote {
                     code: "MM_TUNNEL_NOT_CONNECTED",
                     message: format!(
-                        "the Cloudflare Tunnel connector of this node holds no connection to Cloudflare after {} s; this node went back to the routes and connector it ran before. {} on the node says why; store a token Cloudflare refuses again with `mm secret set` and deploy again",
+                        "the Cloudflare Tunnel connector of this node holds no connection to Cloudflare after {} s ({reason}); this node went back to the routes and connector it ran before. {} on the node says why; store a token Cloudflare refuses again with `mm secret set` and deploy again",
                         self.options.ready_patience.as_secs(),
                         self.options.connector_log(table)
                     ),
@@ -308,7 +331,57 @@ impl IngressKeeper {
     }
 }
 
+fn safe_reason(line: &str, token: &str) -> String {
+    line.replace(token, "[redacted]")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(256)
+        .collect()
+}
+
 impl IngressOptions {
+    /// A restored directory may still belong to mmd. Work on open files:
+    /// the directory will belong to a different user, so never follow a
+    /// replacement link or change the owner of a multiply linked file.
+    pub fn ensure_connector_access(&self, table: &str) -> Result<(), MmError> {
+        use rustix::fs::{Mode, OFlags, fchmod, fchown, open, openat};
+        use std::os::unix::fs::MetadataExt;
+        let Some(user) = self.connector_user else {
+            return Ok(());
+        };
+        let own = tunnel_directory(&self.root, table);
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        let repair = |file: &std::fs::File, mode: u32| -> std::io::Result<()> {
+            let meta = file.metadata()?;
+            if mode == 0o400 && (!meta.is_file() || meta.nlink() != 1) {
+                return Err(std::io::Error::other("expected a private regular file"));
+            }
+            if meta.mode() & 0o7777 != mode {
+                fchmod(file, Mode::from_raw_mode(mode as _))?;
+            }
+            if meta.uid() != user || meta.gid() != user {
+                fchown(
+                    file,
+                    Some(rustix::process::Uid::from_raw(user)),
+                    Some(rustix::process::Gid::from_raw(user)),
+                )?;
+            }
+            Ok(())
+        };
+        let ensure = || -> std::io::Result<()> {
+            let dir = std::fs::File::from(open(&own, flags | OFlags::DIRECTORY, Mode::empty())?);
+            for name in [CONNECTOR_CONFIG, CONNECTOR_TOKEN] {
+                let file = std::fs::File::from(openat(&dir, name, flags, Mode::empty())?);
+                repair(&file, 0o400)?;
+            }
+            repair(&dir, 0o700)
+        };
+        ensure().map_err(|source| MmError::Io {
+            context: format!("restoring tunnel connector access to {}", own.display()),
+            source,
+        })
+    }
+
     /// Where a connector's own words are, for an error message.
     fn connector_log(&self, table: &str) -> String {
         format!(

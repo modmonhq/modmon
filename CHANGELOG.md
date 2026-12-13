@@ -17,6 +17,10 @@ Remote protocol: 1. No protocol change.
   deployed services that the engine left behind. Upgrade the hosts with
   `mm target setup plan --upgrade` and apply the reviewed plan to install
   the daemon and boot units, including the WireGuard fix from 0.2.3 (#152).
+- `mmd` restores the Cloudflare Tunnel connector's ownership and permissions
+  on its directory, config and token before starting it and during repairs.
+  A connector that exits at startup now reports `MM_TUNNEL_NOT_CONNECTED`
+  with its last log line when available (#153).
 
 ## [0.2.3] - 2026-12-12
 

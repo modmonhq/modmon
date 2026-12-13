@@ -64,6 +64,18 @@ impl IngressKeeper {
                 return None;
             }
         };
+        // A running connector can hide wrong ownership until its next
+        // restart. Repair the existing files even when Compose is idle.
+        for (name, table) in &tables {
+            if table
+                .tunnel
+                .as_ref()
+                .is_some_and(|t| t.metrics_port.is_some())
+                && let Err(error) = self.options.ensure_connector_access(name)
+            {
+                return Some(format!("MM_TUNNEL_NOT_CONNECTED: {error}"));
+            }
+        }
         let stopped = match self.stopped(&tables).await {
             Ok(stopped) if !stopped.is_empty() => stopped,
             Ok(_) => return None,
@@ -72,10 +84,31 @@ impl IngressKeeper {
                 return None;
             }
         };
+        for (name, _) in &tables {
+            let container = format!("{PROXY_PROJECT}-{}-1", connector_service(name));
+            if stopped.contains(&container) {
+                let reason = self.connector_failure(name, &container).await;
+                tracing::warn!(code = "MM_TUNNEL_NOT_CONNECTED", %container, %reason, "tunnel connector is down");
+            }
+        }
         tracing::warn!(containers = ?stopped, "the ingress proxy's containers do not run; the node starts them again");
         written.input = None;
         match self.converge(None, true).await {
             Ok(()) => {
+                if stopped.iter().any(|name| name != PROXY_CONTAINER) {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    let remaining = match self.stopped(&tables).await {
+                        Ok(remaining) => remaining,
+                        Err(error) => return Some(self.down(&stopped, &error)),
+                    };
+                    for (name, _) in &tables {
+                        let container = format!("{PROXY_PROJECT}-{}-1", connector_service(name));
+                        if remaining.contains(&container) {
+                            let reason = self.connector_failure(name, &container).await;
+                            return Some(format!("MM_TUNNEL_NOT_CONNECTED: {container}: {reason}"));
+                        }
+                    }
+                }
                 tracing::info!("the ingress proxy's containers run again");
                 None
             }

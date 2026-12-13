@@ -367,6 +367,51 @@ fn validation_names_an_undeclared_token_and_a_certificate_cloudflare_ends() -> T
 }
 
 #[test]
+fn connector_access_is_restored_without_rewriting_the_token() -> TestResult {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    let directory = temp_dirs::tempdir()?;
+    let mut options = IngressOptions::on_node(directory.path(), RuntimeKind::PodmanCompose);
+    options.connector_user = None;
+    write_connector_files(
+        &options,
+        "shop",
+        &tunneled(Some(7960), 1),
+        token().as_bytes(),
+    )?;
+    let own = options.root.join("tunnels/shop");
+    let file = own.join("token");
+    let before = std::fs::metadata(&file)?;
+    let user = if rustix::process::geteuid().is_root() {
+        65532
+    } else {
+        before.uid()
+    };
+    if user != before.uid() || before.gid() == user {
+        options.connector_user = Some(user);
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
+        options.ensure_connector_access("shop")?;
+        for (path, mode) in [
+            (&own, 0o700),
+            (&file, 0o400),
+            (&own.join("config.yaml"), 0o400),
+        ] {
+            let meta = std::fs::metadata(path)?;
+            assert_eq!(
+                (meta.uid(), meta.gid(), meta.mode() & 0o777),
+                (user, user, mode)
+            );
+        }
+        assert_eq!(std::fs::metadata(&file)?.ino(), before.ino());
+        assert_eq!(std::fs::read(&file)?, token().as_bytes());
+    }
+    options.connector_user = Some(user);
+    std::fs::remove_file(&file)?;
+    symlink(own.join("config.yaml"), &file)?;
+    assert!(options.ensure_connector_access("shop").is_err());
+    Ok(())
+}
+
+#[test]
 fn the_token_stays_in_its_file() -> TestResult {
     let directory = temp_dirs::tempdir()?;
     let options = IngressOptions {

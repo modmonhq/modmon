@@ -142,6 +142,11 @@ connector holds to Cloudflare; a working connector holds four:
 
 `mm doctor` reports `MM_TUNNEL_NOT_CONNECTED` for a connector that holds none
 or does not answer, and names its log.
+If the connector exits on startup, check `journalctl -u mmd -b` for
+`MM_TUNNEL_NOT_CONNECTED` and the last connector log line. The keeper
+checks ownership before starting the connector and on each repair pass.
+It restores the directory to mode `0700` and `config.yaml` and `token`
+to `0400`, all owned by `65532:65532`, without replacing the token.
 
 From a machine outside the cluster, check that the nodes take no web
 traffic. Each command fails to connect:
